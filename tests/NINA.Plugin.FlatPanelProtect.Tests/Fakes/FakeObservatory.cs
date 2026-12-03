@@ -1,0 +1,71 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using NINA.Astrometry;
+using NINA.Core.Enum;
+using NINA.Equipment.Interfaces;
+using NINA.Plugin.FlatPanelProtect.Guard;
+
+namespace NINA.Plugin.FlatPanelProtect.Tests.Fakes;
+
+public sealed class FakeObservatory : IObservatory {
+    public List<string> Calls { get; } = new();
+
+    public ScopeState State { get; set; } = ScopeState.Disconnected;
+    public ShutterState? Shutter { get; set; }
+    public bool? IsSafe { get; set; }
+    public bool Guiding { get; set; }
+    public double LstHours { get; set; }
+    public PierSide DestinationPierSide { get; set; } = PierSide.pierUnknown;
+
+    public Func<CancellationToken, Task<bool>> UnparkResult { get; set; } = _ => Task.FromResult(true);
+    public Func<CancellationToken, Task<bool>> ParkResult { get; set; } = _ => Task.FromResult(true);
+    public Func<Coordinates, CancellationToken, Task<bool>> SlewToCoordinatesResult { get; set; } = (_, _) => Task.FromResult(true);
+    public Func<double, double, CancellationToken, Task<bool>> SlewToAltAzResult { get; set; } = (_, _, _) => Task.FromResult(true);
+    public Func<bool, bool> SetTrackingResult { get; set; } = _ => true;
+    public Func<CancellationToken, Task<bool>> StopGuidingResult { get; set; } = _ => Task.FromResult(true);
+    public Func<CancellationToken, Task<bool>> StartGuidingResult { get; set; } = _ => Task.FromResult(true);
+
+    public ScopeState GetScopeState() => State;
+    public ShutterState? GetShutterState() => Shutter;
+    public bool? GetIsSafe() => IsSafe;
+    public bool IsGuiding => Guiding;
+    public double LocalSiderealTimeHours() => LstHours;
+    public PierSide DestinationSideOfPier(Coordinates target) => DestinationPierSide;
+
+    public Task<bool> UnparkAsync(CancellationToken token) {
+        Calls.Add("unpark");
+        return UnparkResult(token);
+    }
+
+    public Task<bool> ParkAsync(CancellationToken token) {
+        Calls.Add("park");
+        return ParkResult(token);
+    }
+
+    public Task<bool> SlewToCoordinatesAsync(Coordinates target, CancellationToken token) {
+        Calls.Add("slew:eq");
+        return SlewToCoordinatesResult(target, token);
+    }
+
+    public Task<bool> SlewToAltAzAsync(double altitudeDeg, double azimuthDeg, CancellationToken token) {
+        Calls.Add("slew:altaz");
+        return SlewToAltAzResult(altitudeDeg, azimuthDeg, token);
+    }
+
+    public bool SetTracking(bool enabled) {
+        if (!enabled) Calls.Add("tracking:false");
+        return SetTrackingResult(enabled);
+    }
+
+    public Task<bool> StopGuidingAsync(CancellationToken token) {
+        Calls.Add("guide:stop");
+        return StopGuidingResult(token);
+    }
+
+    public Task<bool> StartGuidingAsync(CancellationToken token) {
+        Calls.Add("guide:start");
+        return StartGuidingResult(token);
+    }
+}
