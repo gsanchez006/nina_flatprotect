@@ -20,13 +20,16 @@ namespace NINA.Plugin.FlatPanelProtect;
 /// </summary>
 [Export(typeof(IPluginManifest))]
 public sealed class FlatPanelProtectPlugin : PluginBase, INotifyPropertyChanged {
+    private readonly IProfileService _profileService;
     private readonly MediatorObservatory? _observatory;
 
     [ImportingConstructor]
     public FlatPanelProtectPlugin(IProfileService profileService, IFlatDeviceMediator flatDeviceMediator,
                                   ITelescopeMediator telescopeMediator, IDomeMediator domeMediator,
                                   ISafetyMonitorMediator safetyMonitorMediator, IGuiderMediator guiderMediator) {
+        _profileService = profileService;
         Settings = new GuardSettings(new PluginOptionsAccessor(profileService, Guid.Parse(Identifier)));
+        profileService.ProfileChanged += OnProfileChanged;
         try {
             var notifier = new NinaGuardNotifier();
             _observatory = new MediatorObservatory(telescopeMediator, domeMediator, safetyMonitorMediator, guiderMediator);
@@ -60,6 +63,12 @@ public sealed class FlatPanelProtectPlugin : PluginBase, INotifyPropertyChanged 
 
     public string TelescopeStatusText => StatusText(GuardInstance?.TelescopeState);
 
+    /// <summary>True when the guard is not installed on the panel or the telescope; the options page then shows an error banner.</summary>
+    public bool GuardFailed => IsFailed(GuardInstance?.PanelState) || IsFailed(GuardInstance?.TelescopeState);
+
+    private static bool IsFailed(GuardInstallState? state)
+        => state is not (GuardInstallState.Installed or GuardInstallState.NotConnected);
+
     private static string StatusText(GuardInstallState? state) => state switch {
         GuardInstallState.Installed => "Installed",
         GuardInstallState.NotConnected => "Not connected",
@@ -67,6 +76,7 @@ public sealed class FlatPanelProtectPlugin : PluginBase, INotifyPropertyChanged 
     };
 
     public override Task Teardown() {
+        _profileService.ProfileChanged -= OnProfileChanged;
         if (GuardInstance != null) {
             GuardInstance.PropertyChanged -= OnInstallerPropertyChanged;
             GuardInstance.Dispose();
@@ -78,7 +88,10 @@ public sealed class FlatPanelProtectPlugin : PluginBase, INotifyPropertyChanged 
     private void OnInstallerPropertyChanged(object? sender, PropertyChangedEventArgs e) {
         Raise(nameof(PanelStatusText));
         Raise(nameof(TelescopeStatusText));
+        Raise(nameof(GuardFailed));
     }
+
+    private void OnProfileChanged(object? sender, EventArgs e) => Settings.RaiseAllChanged();
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

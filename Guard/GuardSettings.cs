@@ -57,6 +57,19 @@ public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
         }
     }
 
+    /// <summary>
+    /// The values are read from the active profile on every access; after a profile switch only the options page
+    /// needs to re-read them.
+    /// </summary>
+    public void RaiseAllChanged() {
+        Raise(nameof(GuardEnabled));
+        Raise(nameof(AutoZenithEditable));
+        Raise(nameof(ZenithToleranceDegrees));
+        Raise(nameof(AutoZenithEnabled));
+        Raise(nameof(RequiredPierSide));
+        Raise(nameof(AllowRawCommands));
+    }
+
     private void Raise([CallerMemberName] string? name = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
