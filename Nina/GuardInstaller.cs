@@ -65,7 +65,21 @@ public sealed class GuardInstaller : INotifyPropertyChanged, IDisposable {
         }
     }
 
-    public bool TelescopeGuardMissing => TelescopeState == GuardInstallState.Failed;
+    /// <summary>
+    /// Fails closed: also true while NINA reports the telescope connected but our install has not
+    /// completed (the window before NINA raises Connected, or a missed event).
+    /// </summary>
+    public bool TelescopeGuardMissing
+        => TelescopeState == GuardInstallState.Failed
+           || (TelescopeState != GuardInstallState.Installed && TelescopeReportsConnected());
+
+    private bool TelescopeReportsConnected() {
+        try {
+            return _telescope.GetInfo()?.Connected == true;
+        } catch {
+            return true;
+        }
+    }
 
     /// <summary>Installs on devices that connected before the plugin was constructed.</summary>
     public void InstallOnAlreadyConnected() {

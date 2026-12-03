@@ -26,6 +26,11 @@ public class GuardInstallerTests {
         public void Set(ITelescope? d) => Telescope = d;
     }
 
+    public abstract class HandlerHolder {
+        protected object? handler;
+        public void SetHandler(object h) => handler = h;
+    }
+
     private readonly IFlatDeviceMediator _flat = Substitute.For<IFlatDeviceMediator>();
     private readonly ITelescopeMediator _telescope = Substitute.For<ITelescopeMediator>();
     private readonly RecordingNotifier _notifier = new();
@@ -144,6 +149,71 @@ public class GuardInstallerTests {
         Assert.Equal(GuardInstallState.Failed, sut.PanelState);
         Assert.Contains(_notifier.Errors, e => e.Contains("guard NOT active on the flat panel"));
         Assert.Equal(GuardInstallState.NotConnected, sut.TelescopeState);
+    }
+
+    [Fact]
+    public void InstallOnAlreadyConnected_installs_on_registered_handlers() {
+        var flat = Substitute.For<IFlatDeviceMediator, HandlerHolder>();
+        var telescope = Substitute.For<ITelescopeMediator, HandlerHolder>();
+        var flatVm = new FakeFlatVm();
+        flatVm.Set(Substitute.For<IFlatDevice>());
+        var scopeVm = new FakeTelescopeVm();
+        scopeVm.Set(Substitute.For<ITelescope>());
+        ((HandlerHolder)flat).SetHandler(flatVm);
+        ((HandlerHolder)telescope).SetHandler(scopeVm);
+        flat.GetInfo().Returns(new FlatDeviceInfo { Connected = true });
+        telescope.GetInfo().Returns(new TelescopeInfo { Connected = true });
+        var gate = new ZenithGate(_settings, _observatory, () => false, _notifier);
+        using var sut = new GuardInstaller(flat, telescope,
+            d => new GuardedFlatDevice(d, gate, _settings, _notifier),
+            t => new GuardedTelescope(t, () => false, _notifier), _notifier);
+
+        sut.InstallOnAlreadyConnected();
+
+        Assert.Equal(GuardInstallState.Installed, sut.PanelState);
+        Assert.IsType<GuardedFlatDevice>(flatVm.FlatDevice);
+        Assert.Equal(GuardInstallState.Installed, sut.TelescopeState);
+        Assert.IsType<GuardedTelescope>(scopeVm.Telescope);
+        Assert.False(sut.TelescopeGuardMissing);
+        Assert.Empty(_notifier.Errors);
+    }
+
+    [Fact]
+    public void TelescopeGuardMissing_true_when_not_installed_but_telescope_reports_connected() {
+        _telescope.GetInfo().Returns(new TelescopeInfo { Connected = true });
+        using var sut = Create();
+
+        Assert.Equal(GuardInstallState.NotConnected, sut.TelescopeState);
+        Assert.True(sut.TelescopeGuardMissing);
+    }
+
+    [Fact]
+    public void TelescopeGuardMissing_false_when_not_installed_and_not_connected() {
+        _telescope.GetInfo().Returns(new TelescopeInfo { Connected = false });
+        using var sut = Create();
+
+        Assert.False(sut.TelescopeGuardMissing);
+    }
+
+    [Fact]
+    public void TelescopeGuardMissing_true_when_GetInfo_throws() {
+        _telescope.GetInfo().Throws(new InvalidOperationException("x"));
+        using var sut = Create();
+
+        Assert.True(sut.TelescopeGuardMissing);
+    }
+
+    [Fact]
+    public void TelescopeGuardMissing_false_when_installed() {
+        _telescope.GetInfo().Returns(new TelescopeInfo { Connected = true });
+        using var sut = Create();
+        var vm = new FakeTelescopeVm();
+        vm.Set(Substitute.For<ITelescope>());
+
+        _telescope.Connected += Raise.Event<Func<object, EventArgs, Task>>(vm, EventArgs.Empty);
+
+        Assert.Equal(GuardInstallState.Installed, sut.TelescopeState);
+        Assert.False(sut.TelescopeGuardMissing);
     }
 
     [Fact]
