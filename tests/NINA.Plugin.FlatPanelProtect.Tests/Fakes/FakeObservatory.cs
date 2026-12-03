@@ -58,7 +58,7 @@ public sealed class FakeObservatory : IObservatory {
     }
 
     public bool SetTracking(bool enabled) {
-        if (!enabled) Calls.Add("tracking:false");
+        Calls.Add(enabled ? "tracking:true" : "tracking:false");
         return SetTrackingResult(enabled);
     }
 

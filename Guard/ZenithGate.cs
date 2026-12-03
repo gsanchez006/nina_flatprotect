@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NINA.Astrometry;
 using NINA.Core.Enum;
+using NINA.Core.Utility;
 using NINA.Equipment.Interfaces;
 
 namespace NINA.Plugin.FlatPanelProtect.Guard;
@@ -83,6 +84,9 @@ public sealed class ZenithGate {
         if (!before.Connected) {
             throw Refuse(move, "no telescope connected");
         }
+        if (before.Slewing) {
+            throw Refuse(move, "telescope is slewing");
+        }
         var blocked = CheckRoofAndSafety();
         if (blocked != null) {
             throw RefuseAuto(blocked.Value.Refusal);
@@ -132,12 +136,19 @@ public sealed class ZenithGate {
             return result;
         }
 
-        // 11-12. Return the scope.
-        var failure = await ReturnScopeAsync(before, token).ConfigureAwait(false);
+        // 11-12. Return the scope. The panel move succeeded, so nothing here may throw out of RunAsync.
+        string? failure;
+        try {
+            failure = await ReturnScopeAsync(before, token).ConfigureAwait(false);
+            if (failure == null && wasGuiding && !before.AtPark) {
+                await _observatory.StartGuidingAsync(token).ConfigureAwait(false);
+            }
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            Logger.Error($"Returning the telescope after the flat panel {op} failed", ex);
+            failure = before.AtPark ? "park" : "slew back";
+        }
         if (failure != null) {
             _notifier.Error($"Flat panel {op} done, but returning the telescope failed: {failure}");
-        } else if (wasGuiding && !before.AtPark) {
-            await _observatory.StartGuidingAsync(token).ConfigureAwait(false);
         }
 
         // 13.
@@ -153,9 +164,13 @@ public sealed class ZenithGate {
         if (before.AtPark) {
             return await _observatory.ParkAsync(token).ConfigureAwait(false) ? null : "park";
         }
-        var ok = before.Tracking && before.Position != null
-            ? await _observatory.SlewToCoordinatesAsync(before.Position, token).ConfigureAwait(false)
-            : await _observatory.SlewToAltAzAsync(before.AltitudeDeg, before.AzimuthDeg, token).ConfigureAwait(false);
+        if (before.Tracking && before.Position != null) {
+            if (!_observatory.SetTracking(true)) {
+                return "slew back";
+            }
+            return await _observatory.SlewToCoordinatesAsync(before.Position, token).ConfigureAwait(false) ? null : "slew back";
+        }
+        var ok = await _observatory.SlewToAltAzAsync(before.AltitudeDeg, before.AzimuthDeg, token).ConfigureAwait(false);
         return ok ? null : "slew back";
     }
 

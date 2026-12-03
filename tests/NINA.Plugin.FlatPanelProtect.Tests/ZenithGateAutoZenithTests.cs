@@ -50,7 +50,7 @@ public class ZenithGateAutoZenithTests {
 
         Assert.True(await Run());
 
-        Assert.Equal(new[] { "slew:eq", "tracking:false", "slew:eq" }, _obs.Calls);
+        Assert.Equal(new[] { "slew:eq", "tracking:false", "tracking:true", "slew:eq" }, _obs.Calls);
         Assert.Equal(1, _panelMoves);
         Assert.Same(Home, targets[1]);
         Assert.Empty(_notifier.Errors);
@@ -210,7 +210,7 @@ public class ZenithGateAutoZenithTests {
         SlewArrivesAtZenith();
 
         await Run();
-        Assert.Equal(new[] { "guide:stop", "slew:eq", "tracking:false", "slew:eq", "guide:start" }, _obs.Calls);
+        Assert.Equal(new[] { "guide:stop", "slew:eq", "tracking:false", "tracking:true", "slew:eq", "guide:start" }, _obs.Calls);
 
         _obs.Calls.Clear();
         _obs.State = Scope(park: true, tracking: false);
@@ -273,5 +273,62 @@ public class ZenithGateAutoZenithTests {
         Assert.True(result);
         Assert.Equal(new[] { "slew:eq", "tracking:false" }, _obs.Calls);
         Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: roof closed"));
+    }
+
+    [Fact]
+    public async Task Slewing_scope_refuses_without_motion() {
+        _obs.State = Scope() with { Slewing = true };
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Equal("Flat panel open refused: telescope is slewing", ex.Message);
+        Assert.Empty(_obs.Calls);
+        Assert.Equal(0, _panelMoves);
+    }
+
+    [Fact]
+    public async Task Tracking_resume_failure_reports_return_failure_and_does_not_slew_back() {
+        _obs.State = Scope();
+        SlewArrivesAtZenith();
+        _obs.SetTrackingResult = on => !on ? true : false;
+
+        Assert.True(await Run());
+
+        Assert.Equal(new[] { "slew:eq", "tracking:false", "tracking:true" }, _obs.Calls);
+        Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: slew back"));
+    }
+
+    [Fact]
+    public async Task Park_exception_after_move_is_reported_not_thrown() {
+        _obs.State = Scope(park: true, tracking: false);
+        SlewArrivesAtZenith();
+        _obs.ParkResult = _ => throw new InvalidOperationException("boom");
+
+        Assert.True(await Run());
+        Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: park"));
+    }
+
+    [Fact]
+    public async Task Slew_back_exception_after_move_is_reported_not_thrown() {
+        _obs.State = Scope();
+        var calls = 0;
+        _obs.SlewToCoordinatesResult = (_, _) => {
+            if (++calls == 2) throw new InvalidOperationException("boom");
+            _obs.State = Scope(alt: 89.8);
+            return Task.FromResult(true);
+        };
+
+        Assert.True(await Run());
+        Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: slew back"));
+    }
+
+    [Fact]
+    public async Task AltAz_return_exception_after_move_is_reported_not_thrown() {
+        _obs.State = Scope(tracking: false);
+        SlewArrivesAtZenith();
+        _obs.SlewToAltAzResult = (_, _, _) => throw new InvalidOperationException("boom");
+
+        Assert.True(await Run());
+        Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: slew back"));
     }
 }
