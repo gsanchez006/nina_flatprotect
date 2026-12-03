@@ -1,0 +1,97 @@
+using System;
+using System.Threading.Tasks;
+using NINA.Core.Enum;
+using NINA.Equipment.Equipment.MyDome;
+using NINA.Equipment.Equipment.MySafetyMonitor;
+using NINA.Equipment.Equipment.MyTelescope;
+using NINA.Equipment.Interfaces;
+using NINA.Equipment.Interfaces.Mediator;
+using NINA.Plugin.FlatPanelProtect.Devices;
+using NINA.Plugin.FlatPanelProtect.Guard;
+using NINA.Plugin.FlatPanelProtect.Nina;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using Xunit;
+
+namespace NINA.Plugin.FlatPanelProtect.Tests;
+
+public class MediatorObservatoryTests {
+    private readonly ITelescopeMediator _telescope = Substitute.For<ITelescopeMediator>();
+    private readonly IDomeMediator _dome = Substitute.For<IDomeMediator>();
+    private readonly ISafetyMonitorMediator _safety = Substitute.For<ISafetyMonitorMediator>();
+    private readonly IGuiderMediator _guider = Substitute.For<IGuiderMediator>();
+
+    private MediatorObservatory Create() => new(_telescope, _dome, _safety, _guider);
+
+    [Fact]
+    public void Scope_state_reads_live_device_not_cached_info() {
+        _telescope.GetInfo().Returns(new TelescopeInfo { Connected = true, Altitude = 10 });
+        var live = Substitute.For<ITelescope>();
+        live.Connected.Returns(true);
+        live.Altitude.Returns(89.7);
+        live.Azimuth.Returns(180.0);
+        live.SiteLatitude.Returns(45.0);
+        live.SiteLongitude.Returns(-100.0);
+        live.TrackingEnabled.Returns(true);
+        var guarded = new GuardedTelescope(live, () => false, Substitute.For<IGuardNotifier>());
+        _telescope.GetDevice().Returns(guarded);
+
+        var state = Create().GetScopeState();
+
+        Assert.True(state.Connected);
+        Assert.Equal(89.7, state.AltitudeDeg);
+        Assert.Equal(180.0, state.AzimuthDeg);
+        Assert.Equal(45.0, state.SiteLatitudeDeg);
+        Assert.Equal(-100.0, state.SiteLongitudeDeg);
+        Assert.True(state.Tracking);
+    }
+
+    [Fact]
+    public void Disconnected_or_missing_telescope_gives_Disconnected_state() {
+        var sut = Create();
+        _telescope.GetDevice().Returns((IDevice)null);
+        Assert.Same(ScopeState.Disconnected, sut.GetScopeState());
+
+        var live = Substitute.For<ITelescope>();
+        live.Connected.Returns(false);
+        _telescope.GetDevice().Returns(live);
+        Assert.Same(ScopeState.Disconnected, sut.GetScopeState());
+    }
+
+    [Fact]
+    public void Failing_live_read_gives_Disconnected_state() {
+        var live = Substitute.For<ITelescope>();
+        live.Connected.Returns(true);
+        live.Altitude.Throws(new InvalidOperationException("driver error"));
+        _telescope.GetDevice().Returns(live);
+
+        Assert.Same(ScopeState.Disconnected, Create().GetScopeState());
+    }
+
+    [Fact]
+    public void Shutter_and_safety_are_null_when_devices_not_connected() {
+        var sut = Create();
+        _dome.GetInfo().Returns(new DomeInfo { Connected = false, ShutterStatus = ShutterState.ShutterOpen });
+        _safety.GetInfo().Returns(new SafetyMonitorInfo { Connected = false, IsSafe = true });
+        Assert.Null(sut.GetShutterState());
+        Assert.Null(sut.GetIsSafe());
+
+        _dome.GetInfo().Returns(new DomeInfo { Connected = true, ShutterStatus = ShutterState.ShutterOpen });
+        _safety.GetInfo().Returns(new SafetyMonitorInfo { Connected = true, IsSafe = true });
+        Assert.Equal(ShutterState.ShutterOpen, sut.GetShutterState());
+        Assert.True(sut.GetIsSafe());
+    }
+
+    [Fact]
+    public async Task Guiding_flag_follows_guider_events() {
+        using var sut = Create();
+        Assert.False(sut.IsGuiding);
+
+        _guider.GuidingStarted += Raise.Event<Func<object, EventArgs, Task>>(_guider, EventArgs.Empty);
+        Assert.True(sut.IsGuiding);
+
+        _guider.GuidingStopped += Raise.Event<Func<object, EventArgs, Task>>(_guider, EventArgs.Empty);
+        Assert.False(sut.IsGuiding);
+        await Task.CompletedTask;
+    }
+}
