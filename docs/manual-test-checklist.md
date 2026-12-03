@@ -19,8 +19,11 @@ Run this in real NINA 3.2 with the **NINA telescope simulator** and the **ASCOM 
 - [ ] Connect the telescope too: both lines read **Installed**.
 - [ ] Disconnect and reconnect the panel: it reads Not connected, then Installed again, and the guard still works (see section B).
 - [ ] Start NINA with both devices already connected (connect them before the plugin loads, for example with auto-connect): both lines read Installed.
-- [ ] Turn the guard off: the "Slew to zenith automatically" checkbox is greyed out. Turn it back on.
-- [ ] If you can force a failed install (for example a NINA build with different internals): the line reads **Failed** in red and a "guard NOT active" error notification appears.
+- [ ] Turn the guard off: the "Slew to zenith automatically" checkbox is greyed out and a warning banner ("The guard is off") appears. Turn it back on: the banner goes away.
+- [ ] If you can force a failed install (for example a NINA build with different internals): the line reads **Failed** in bold, an error banner appears above the Status box, and a "guard NOT active" error notification appears.
+- [ ] Create a second profile with different plugin settings (for example guard off, tolerance 5). Switch between the profiles with the options page open: every control shows the active profile's value.
+- [ ] Switch NINA to a light theme and to a dark theme: all text on the page, including both banners, is readable.
+- [ ] Options > Plugins list: Flat Panel Protect shows its description, and the Homepage and Changelog links open the GitHub repository and CHANGELOG.md.
 
 ## How to read the items below
 

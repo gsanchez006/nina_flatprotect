@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using NINA.Plugin.FlatPanelProtect.Guard;
 using NINA.Profile.Interfaces;
 using NSubstitute;
@@ -73,5 +74,16 @@ public class GuardSettingsTests {
         s.RequiredPierSide = RequiredPierSide.East;
         s.AllowRawCommands = true;
         Assert.Equal(new[] { "ZenithToleranceDegrees", "AutoZenithEnabled", "RequiredPierSide", "AllowRawCommands" }, raised);
+    }
+
+    [Fact]
+    public void RaiseAllChanged_covers_every_public_property() {
+        // Called on a profile switch: any property left out would show the previous profile's value on the options page.
+        var s = new GuardSettings(Accessor());
+        var raised = new List<string?>();
+        s.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        s.RaiseAllChanged();
+        var expected = typeof(GuardSettings).GetProperties().Select(p => p.Name).OrderBy(n => n);
+        Assert.Equal(expected, raised.OrderBy(n => n));
     }
 }

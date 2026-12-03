@@ -64,7 +64,9 @@ Open NINA, then Options, then Plugins, then Flat Panel Protect. Settings are sto
 | Required pier side | Either | Either, East or West. Applies to the zenith check and to the auto-zenith target. Either means the pier side is not checked. |
 | Allow raw driver commands | Off | On means raw driver commands reach the panel even while the guard is on. |
 
-The page also shows two status lines, "Flat panel guard" and "Telescope guard". Each shows **Installed**, **Not connected** (the device is not connected yet, so there is nothing to protect) or **Failed**.
+The page also has a Status box with two lines, "Flat panel guard" and "Telescope guard". Each shows **Installed**, **Not connected** (the device is not connected yet, so there is nothing to protect) or **Failed**. While either line shows Failed, an error banner above the box says what that means. While the guard is off, a warning banner says the panel moves at any telescope position. All colours come from the NINA theme, so the page is readable in light and dark themes.
+
+When you switch NINA profiles, the page shows the new profile's settings straight away.
 
 ## Known limits
 
@@ -73,7 +75,7 @@ The page also shows two status lines, "Flat panel guard" and "Telescope guard". 
 - NINA has no separate "cover moving" state: the plugin treats a cover that reports "neither open nor closed" as moving. A panel that stops part-way and keeps reporting that state holds every slew, park and home (each is refused after 2 minutes) until the cover is opened or closed fully, or the guard is turned off. Some simulators (for example the Alnitak Flip-Flat simulator) report this state after connecting until the first open or close. Panels that have no cover are never treated as moving.
 - Guiding started outside NINA (or before the plugin loaded) is not detected, so auto-zenith won't stop or restart it.
 - Raw driver commands (`Action`/`SendCommand*`) sent to the *telescope* are not blocked during the swing. Raw commands sent to the panel are blocked unless "Allow raw driver commands" is on.
-- If the plugin can't install a guard (for example after a NINA update changes internals), it shows a red "guard NOT active" error and the options page shows Failed for that device:
+- If the plugin can't install a guard (for example after a NINA update changes internals), it shows a red "guard NOT active" error, and the options page shows Failed for that device and an error banner:
   - **Flat panel guard Failed:** nothing about the panel can be blocked. NINA opens and closes the panel at any telescope position.
   - **Telescope guard Failed:** panel moves are refused (see "Fails safe on the telescope" above), because the telescope could move during the swing.
 - Another plugin that opens or closes the cover in reaction to telescope park, unpark or slew events can deadlock with auto-zenith: auto-zenith's slew triggers that plugin's cover move, which waits for the move auto-zenith is making. Don't combine the two, or turn auto-zenith off.

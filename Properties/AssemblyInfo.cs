@@ -25,3 +25,9 @@ using System.Runtime.InteropServices;
 // Plugin metadata
 [assembly: AssemblyMetadata("MinimumApplicationVersion", "3.2.0.0")]
 [assembly: AssemblyMetadata("License", "MIT")]
+[assembly: AssemblyMetadata("LicenseURL", "https://github.com/gsanchez006/nina_flatprotect/blob/main/LICENSE")]
+// Plugin page link shown below the version number.
+[assembly: AssemblyMetadata("Homepage", "https://github.com/gsanchez006/nina_flatprotect")]
+// Plugin page link shown below the homepage, points to the changelog on GitHub.
+[assembly: AssemblyMetadata("ChangelogURL", "https://github.com/gsanchez006/nina_flatprotect/blob/main/CHANGELOG.md")]
+[assembly: AssemblyMetadata("LongDescription", "For observatories where a motorized flat panel's arm can only swing safely while the telescope points straight up. NINA opens or closes the flat panel only while the telescope is at zenith (Equipment tab, sequencer, flat instructions, Flat Wizard, other plugins and the Advanced API), blocks raw driver commands to the panel, and holds telescope slews, parks and homes until a panel swing has finished. Optional auto-zenith slews to zenith, moves the panel, then puts the telescope back, after checking the roof or dome shutter and the safety monitor. Settings are under Options > Plugins > Flat Panel Protect.")]
