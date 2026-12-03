@@ -14,7 +14,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <!-- Local development only: `dotnet build -p:DeployToNina=true` copies the DLL into the NINA plugin folder. -->
     <DeployToNina Condition="'$(DeployToNina)' == ''">false</DeployToNina>
-    <NinaPluginDir>$(LOCALAPPDATA)\NINA\Plugins\3.0.0\Canon</NinaPluginDir>
+    <NinaPluginDir>$(LOCALAPPDATA)\NINA\Plugins\3.0.0\FlatPanelProtect</NinaPluginDir>
   </PropertyGroup>
 
   <ItemGroup>
