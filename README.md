@@ -41,7 +41,13 @@ How it puts the telescope back:
 
 - **Was parked:** it unparks first, then parks again afterwards.
 - **Was tracking:** it slews back to the same target and tracking resumes.
-- **Was stationary (not tracking):** it returns to the old altitude and azimuth, with tracking left off.
+- **Was at its home position:** it sends the mount home again (Find Home).
+- **Was stationary (not tracking), equatorial mount:** it returns to the same hour angle and declination on the same side of the pier, which is the same axis position, and turns tracking off again. If the mount would end on the other side of the pier, it leaves the telescope at zenith and shows an error instead.
+- **Was stationary, alt-az mount:** it returns to the old altitude and azimuth, with tracking left off.
+
+After the return trip the plugin checks that the telescope really is back (parked, at home, or within 1° of its old position). NINA reports a slew as done even when the mount driver refused it, so without this check a refused slew back would go unnoticed. If the telescope is not back, you get an error. Each step is written to the NINA log, prefixed "Flat Panel Protect: auto-zenith".
+
+The NINA log also shows every panel move the plugin sees (allowed at zenith, or "guard is off … not checked") and every change to the plugin's settings, prefixed "Flat Panel Protect".
 
 Safety rules for auto-zenith:
 
@@ -79,13 +85,13 @@ When you switch NINA profiles, the page shows the new profile's settings straigh
   - **Flat panel guard Failed:** nothing about the panel can be blocked. NINA opens and closes the panel at any telescope position.
   - **Telescope guard Failed:** panel moves are refused (see "Fails safe on the telescope" above), because the telescope could move during the swing.
 - Another plugin that opens or closes the cover in reaction to telescope park, unpark or slew events can deadlock with auto-zenith: auto-zenith's slew triggers that plugin's cover move, which waits for the move auto-zenith is making. Don't combine the two, or turn auto-zenith off.
-- If the telescope started stationary (not parked, not tracking) and the mount cannot slew by altitude/azimuth, auto-zenith may leave the telescope at zenith even though it reports success.
+- Before using auto-zenith, check that the mount's site latitude and longitude are right (in the mount driver and in NINA). The zenith target and the return trip are worked out from them.
 
 ## Installation
 
 Requires NINA 3.2.0 or later.
 
-1. Download `flatpanelprotect.zip`.
+1. Download `flatpanelprotect.zip` from the [latest release](https://github.com/gsanchez006/nina_flatprotect/releases/latest).
 2. Close NINA.
 3. Extract the zip into `%LOCALAPPDATA%\NINA\Plugins\3.0.0\` (paste that path into File Explorer's address bar). The zip already contains the `FlatPanelProtect` folder, so you should end up with:
    ```

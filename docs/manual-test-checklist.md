@@ -85,14 +85,18 @@ Run this in real NINA 3.2 with the **NINA telescope simulator** and the **ASCOM 
 - [ ] **Trained Dark Flat** (sequence with a Trained Dark Flat step): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope slews back to the same RA/Dec and tracking resumes.
 - [ ] **Flat Wizard** (Imaging > Flat Wizard, run it): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope slews back to the same RA/Dec and tracking resumes.
 
+### Start: at home (equatorial mount at its home position, tracking off)
+
+- [ ] **Equipment tab** (Equipment > Flat Device: click Open, then Close): Open and Close **move**; the telescope slews to zenith, the panel moves, then the mount goes home (Find Home) and reports At Home, with the same axis position as before (check the mount driver's axis readout). The NINA log shows "Flat Panel Protect: auto-zenith: returning the telescope to its home position".
+
 ### Start: stationary (telescope unparked, tracking off, well below zenith)
 
-- [ ] **Equipment tab** (Equipment > Flat Device: click Open, then Close): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to its old altitude/azimuth with tracking still off.
-- [ ] **Sequencer Open/Close Cover** (sequence with an Open Cover step then a Close Cover step): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to its old altitude/azimuth with tracking still off.
-- [ ] **Auto Exposure Flat** (sequence with an Auto Exposure Flat step; it moves the cover itself): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to its old altitude/azimuth with tracking still off.
-- [ ] **Trained Flat** (sequence with a Trained Flat step): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to its old altitude/azimuth with tracking still off.
-- [ ] **Trained Dark Flat** (sequence with a Trained Dark Flat step): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to its old altitude/azimuth with tracking still off.
-- [ ] **Flat Wizard** (Imaging > Flat Wizard, run it): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to its old altitude/azimuth with tracking still off.
+- [ ] **Equipment tab** (Equipment > Flat Device: click Open, then Close): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to the same position (same hour angle, Dec and side of pier on an equatorial mount) with tracking still off.
+- [ ] **Sequencer Open/Close Cover** (sequence with an Open Cover step then a Close Cover step): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to the same position (same hour angle, Dec and side of pier on an equatorial mount) with tracking still off.
+- [ ] **Auto Exposure Flat** (sequence with an Auto Exposure Flat step; it moves the cover itself): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to the same position (same hour angle, Dec and side of pier on an equatorial mount) with tracking still off.
+- [ ] **Trained Flat** (sequence with a Trained Flat step): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to the same position (same hour angle, Dec and side of pier on an equatorial mount) with tracking still off.
+- [ ] **Trained Dark Flat** (sequence with a Trained Dark Flat step): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to the same position (same hour angle, Dec and side of pier on an equatorial mount) with tracking still off.
+- [ ] **Flat Wizard** (Imaging > Flat Wizard, run it): Open and Close **move**; the telescope slews to zenith, the panel moves, then the telescope returns to the same position (same hour angle, Dec and side of pier on an equatorial mount) with tracking still off.
 
 ## D. Other behaviour
 

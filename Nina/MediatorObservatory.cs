@@ -67,7 +67,9 @@ public sealed class MediatorObservatory : IObservatory, IDisposable {
                 SideOfPier: scope.SideOfPier,
                 Position: scope.Coordinates,
                 SiteLatitudeDeg: scope.SiteLatitude,
-                SiteLongitudeDeg: scope.SiteLongitude);
+                SiteLongitudeDeg: scope.SiteLongitude,
+                AtHome: scope.AtHome,
+                AltAzMount: scope.AlignmentMode == AlignmentMode.AltAz);
         } catch (Exception ex) {
             // Fail closed: the gate refuses when no telescope is connected.
             Logger.Error("Reading the live telescope state failed", ex);
@@ -93,6 +95,8 @@ public sealed class MediatorObservatory : IObservatory, IDisposable {
 
     public Task<bool> ParkAsync(CancellationToken token) => _telescope.ParkTelescope(null, token);
 
+    public Task<bool> FindHomeAsync(CancellationToken token) => _telescope.FindHome(null, token);
+
     public Task<bool> SlewToCoordinatesAsync(Coordinates target, CancellationToken token)
         => _telescope.SlewToCoordinatesAsync(target, token);
 
@@ -106,7 +110,19 @@ public sealed class MediatorObservatory : IObservatory, IDisposable {
         return _telescope.SlewToTopocentricCoordinates(coords, token);
     }
 
-    public bool SetTracking(bool enabled) => _telescope.SetTrackingEnabled(enabled);
+    /// <summary>
+    /// NINA's SetTrackingEnabled returns the tracking state it reads back, not success, and that read can come from a
+    /// cache polled before the command (GSServer: tracking off returned "off" once and "on" once, both times the mount
+    /// had stopped). So report only whether the command could be sent.
+    /// </summary>
+    public bool SetTracking(bool enabled) {
+        var scope = LiveTelescope();
+        if (scope == null || !scope.Connected || !scope.CanSetTrackingEnabled) {
+            return false;
+        }
+        _telescope.SetTrackingEnabled(enabled);
+        return true;
+    }
 
     public Task<bool> StopGuidingAsync(CancellationToken token) => _guider.StopGuiding(token);
 

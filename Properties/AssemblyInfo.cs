@@ -19,8 +19,8 @@ using System.Runtime.InteropServices;
 // Never change it: existing users would lose their settings. If it ever has to change, ship a migration first.
 [assembly: Guid("566f4260-0f8e-48b9-a9a1-8e3bcba6286a")]
 
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 // Plugin metadata
 [assembly: AssemblyMetadata("MinimumApplicationVersion", "3.2.0.0")]

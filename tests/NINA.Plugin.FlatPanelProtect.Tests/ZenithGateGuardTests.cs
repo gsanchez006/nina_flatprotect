@@ -40,6 +40,7 @@ public class ZenithGateGuardTests {
         Assert.True(flagInside);
         Assert.False(gate.PanelMoveInProgress);
         Assert.Empty(_notifier.Errors);
+        Assert.Equal(new[] { "Flat Panel Protect: telescope at zenith; flat panel open allowed" }, _notifier.Infos);
     }
 
     [Fact]
@@ -118,6 +119,8 @@ public class ZenithGateGuardTests {
         Assert.True(result);
         Assert.False(flagInside);
         Assert.Empty(_notifier.Errors);
+        // An unchecked move must be visible in the NINA log: the guard can be off without anyone noticing.
+        Assert.Equal(new[] { "Flat Panel Protect: guard is off; flat panel open not checked" }, _notifier.Infos);
     }
 
     [Fact]

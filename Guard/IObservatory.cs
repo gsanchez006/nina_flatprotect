@@ -18,8 +18,10 @@ public interface IObservatory {
     PierSide DestinationSideOfPier(Coordinates target);
     Task<bool> UnparkAsync(CancellationToken token);
     Task<bool> ParkAsync(CancellationToken token);
+    Task<bool> FindHomeAsync(CancellationToken token);
     Task<bool> SlewToCoordinatesAsync(Coordinates target, CancellationToken token);
     Task<bool> SlewToAltAzAsync(double altitudeDeg, double azimuthDeg, CancellationToken token);
+    /// <summary>True when the command was sent: the telescope is connected and can switch tracking.</summary>
     bool SetTracking(bool enabled);
     Task<bool> StopGuidingAsync(CancellationToken token);
     Task<bool> StartGuidingAsync(CancellationToken token);

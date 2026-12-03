@@ -33,6 +33,8 @@ public class MediatorObservatoryTests {
         live.SiteLatitude.Returns(45.0);
         live.SiteLongitude.Returns(-100.0);
         live.TrackingEnabled.Returns(true);
+        live.AtHome.Returns(true);
+        live.AlignmentMode.Returns(AlignmentMode.GermanPolar);
         var guarded = new GuardedTelescope(live, () => false, Substitute.For<IGuardNotifier>());
         _telescope.GetDevice().Returns(guarded);
 
@@ -44,6 +46,8 @@ public class MediatorObservatoryTests {
         Assert.Equal(45.0, state.SiteLatitudeDeg);
         Assert.Equal(-100.0, state.SiteLongitudeDeg);
         Assert.True(state.Tracking);
+        Assert.True(state.AtHome);
+        Assert.False(state.AltAzMount);
     }
 
     [Fact]
@@ -93,5 +97,36 @@ public class MediatorObservatoryTests {
         _guider.GuidingStopped += Raise.Event<Func<object, EventArgs, Task>>(_guider, EventArgs.Empty);
         Assert.False(sut.IsGuiding);
         await Task.CompletedTask;
+    }
+
+    private ITelescope LiveScope(bool connected = true, bool canSetTracking = true) {
+        var live = Substitute.For<ITelescope>();
+        live.Connected.Returns(connected);
+        live.CanSetTrackingEnabled.Returns(canSetTracking);
+        var guarded = new GuardedTelescope(live, () => false, Substitute.For<IGuardNotifier>());
+        _telescope.GetDevice().Returns(guarded);
+        return live;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SetTracking_reports_the_command_sent_whatever_NINA_reads_back(bool staleReadBack) {
+        // NINA returns the tracking state it reads back, which can be a cached value from before the command.
+        LiveScope();
+        _telescope.SetTrackingEnabled(false).Returns(staleReadBack);
+
+        Assert.True(Create().SetTracking(false));
+        _telescope.Received(1).SetTrackingEnabled(false);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void SetTracking_fails_without_sending_when_disconnected_or_not_supported(bool connected, bool canSetTracking) {
+        LiveScope(connected, canSetTracking);
+
+        Assert.False(Create().SetTracking(false));
+        _telescope.DidNotReceive().SetTrackingEnabled(Arg.Any<bool>());
     }
 }

@@ -69,17 +69,132 @@ public class ZenithGateAutoZenithTests {
     }
 
     [Fact]
-    public async Task Stationary_scope_returns_by_alt_az() {
-        _obs.State = Scope(alt: 55, tracking: false);
+    public async Task Stationary_alt_az_mount_returns_by_alt_az() {
+        _obs.State = Scope(alt: 55, tracking: false, pos: Home) with { AltAzMount = true };
         SlewArrivesAtZenith();
         double? alt = null, az = null;
-        _obs.SlewToAltAzResult = (a, z, _) => { alt = a; az = z; return Task.FromResult(true); };
+        _obs.SlewToAltAzResult = (a, z, _) => {
+            alt = a; az = z;
+            _obs.State = _obs.State with { AltitudeDeg = a, AzimuthDeg = z };
+            return Task.FromResult(true);
+        };
 
         await Run();
 
         Assert.Equal("slew:altaz", _obs.Calls[^1]);
         Assert.Equal(55, alt);
         Assert.Equal(123, az);
+        Assert.Empty(_notifier.Errors);
+    }
+
+    [Fact]
+    public async Task Stationary_scope_without_position_returns_by_alt_az() {
+        _obs.State = Scope(alt: 55, tracking: false);
+        SlewArrivesAtZenith();
+
+        await Run();
+
+        Assert.Equal("slew:altaz", _obs.Calls[^1]);
+        Assert.Empty(_notifier.Errors);
+    }
+
+    /// <summary>
+    /// The reported bug: a German equatorial mount at its home position (pointing at the pole, not tracking) came back
+    /// by altitude/azimuth to the pole with the RA axis turned and the pier side flipped. It must use find home.
+    /// </summary>
+    [Fact]
+    public async Task Scope_at_home_returns_with_find_home() {
+        var pole = new Coordinates(Angle.ByHours(10.85), Angle.ByDegree(90), Epoch.JNOW);
+        _obs.State = Scope(alt: 32.75, tracking: false, pos: pole) with { AtHome = true, AzimuthDeg = 0 };
+        SlewArrivesAtZenith();
+
+        Assert.True(await Run(CoverMove.Close));
+
+        Assert.Equal(new[] { "slew:eq", "tracking:false", "findhome" }, _obs.Calls);
+        Assert.Empty(_notifier.Errors);
+    }
+
+    [Fact]
+    public async Task Find_home_failure_is_reported() {
+        _obs.State = Scope(tracking: false, pos: Home) with { AtHome = true };
+        SlewArrivesAtZenith();
+        _obs.FindHomeResult = _ => Task.FromResult(true); // NINA says done, but the mount never reports at home
+
+        Assert.True(await Run());
+
+        Assert.Contains(_notifier.Errors, e => e.Contains("returning the telescope failed: find home"));
+    }
+
+    [Fact]
+    public async Task Stationary_equatorial_scope_returns_to_same_hour_angle_with_tracking_off() {
+        _obs.State = Scope(tracking: false, pos: Home);
+        _obs.LstHours = 10;
+        var targets = new List<Coordinates>();
+        _obs.SlewToCoordinatesResult = (t, _) => {
+            targets.Add(t);
+            if (targets.Count == 1) {
+                _obs.State = Scope(alt: 89.8);
+                _obs.LstHours = 10.5; // half an hour passes during the swing
+            } else {
+                _obs.State = Scope(alt: 40, tracking: true, pos: t);
+            }
+            return Task.FromResult(true);
+        };
+
+        Assert.True(await Run());
+
+        Assert.Equal(new[] { "slew:eq", "tracking:false", "slew:eq", "tracking:false" }, _obs.Calls);
+        Assert.Equal(3.5, targets[1].RA, 6);
+        Assert.Equal(20, targets[1].Dec, 6);
+        Assert.Equal(Home.Epoch, targets[1].Epoch);
+        Assert.Empty(_notifier.Errors);
+    }
+
+    [Fact]
+    public async Task Stationary_equatorial_return_that_would_flip_the_pier_side_leaves_scope_at_zenith() {
+        _obs.State = Scope(tracking: false, pos: Home, side: PierSide.pierEast);
+        SlewArrivesAtZenith();
+        _obs.DestinationPierSide = PierSide.pierWest;
+
+        Assert.True(await Run());
+
+        Assert.Equal(new[] { "slew:eq", "tracking:false" }, _obs.Calls);
+        Assert.Contains(_notifier.Errors, e => e.Contains("side of pier pierWest instead of pierEast") && e.EndsWith("telescope left at zenith"));
+    }
+
+    /// <summary>NINA reports a slew as done even when the driver refused it (for example below the horizon limit).</summary>
+    [Fact]
+    public async Task Return_slew_that_does_not_arrive_is_reported() {
+        _obs.State = Scope(alt: 55, tracking: false) with { AltAzMount = true };
+        SlewArrivesAtZenith();
+        _obs.SlewToAltAzResult = (_, _, _) => Task.FromResult(true); // the scope stays at zenith
+
+        Assert.True(await Run());
+
+        Assert.Contains(_notifier.Errors, e => e.Contains("returning the telescope failed: slew back (the telescope is 34.8° from where it started)"));
+    }
+
+    [Fact]
+    public async Task Reparked_scope_that_does_not_report_parked_is_reported() {
+        _obs.State = Scope(park: true, tracking: false);
+        SlewArrivesAtZenith();
+        _obs.ParkResult = _ => Task.FromResult(true);
+
+        Assert.True(await Run());
+
+        Assert.Contains(_notifier.Errors, e => e.Contains("returning the telescope failed: park"));
+    }
+
+    [Fact]
+    public async Task Auto_zenith_logs_the_start_state_target_and_return() {
+        _obs.State = Scope();
+        SlewArrivesAtZenith();
+
+        await Run();
+
+        Assert.Contains(_notifier.Infos, m => m.StartsWith("Flat Panel Protect: auto-zenith: flat panel open away from zenith; telescope tracking"));
+        Assert.Contains(_notifier.Infos, m => m.StartsWith("Flat Panel Protect: auto-zenith: slewing to zenith target"));
+        Assert.Contains(_notifier.Infos, m => m.StartsWith("Flat Panel Protect: auto-zenith: telescope returned"));
     }
 
     [Fact]
@@ -353,8 +468,9 @@ public class ZenithGateAutoZenithTests {
         Assert.True(await gate.RunAsync(CoverMove.Open, _ => { flagInMove = gate.PanelMoveInProgress; return Task.FromResult(true); },
             () => CoverState.Open, CancellationToken.None));
 
-        // Guard-path read (flag up, refused, lowered), auto-zenith start read (flag down), post-slew re-check (flag up).
-        Assert.Equal(new[] { true, false, true }, flagAtReads);
+        // Guard-path read (flag up, refused, lowered), auto-zenith start read (flag down), post-slew re-check (flag up),
+        // then the arrival check and the "returned" log line after the return slew (flag down).
+        Assert.Equal(new[] { true, false, true, false, false }, flagAtReads);
         Assert.Equal(new[] { false, false }, flagAtSlews); // zenith slew and return slew
         Assert.True(flagAtTrackingOff);
         Assert.True(flagInMove);
