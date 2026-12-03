@@ -18,7 +18,9 @@ public sealed record ScopeState(
     PierSide SideOfPier,
     Coordinates? Position,
     double SiteLatitudeDeg,
-    double SiteLongitudeDeg) {
+    double SiteLongitudeDeg,
+    bool AtHome = false,
+    bool AltAzMount = false) {
 
     public static ScopeState Disconnected { get; } = new(
         Connected: false,

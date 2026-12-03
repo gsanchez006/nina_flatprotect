@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using NINA.Core.Utility;
 using NINA.Profile.Interfaces;
 
 namespace NINA.Plugin.FlatPanelProtect.Guard;
@@ -18,6 +19,7 @@ public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
         get => _accessor.GetValueBoolean(nameof(GuardEnabled), true);
         set {
             _accessor.SetValueBoolean(nameof(GuardEnabled), value);
+            Log(nameof(GuardEnabled), value);
             Raise();
             Raise(nameof(AutoZenithEditable));
         }
@@ -29,6 +31,7 @@ public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
         get => ZenithMath.ClampTolerance(_accessor.GetValueDouble(nameof(ZenithToleranceDegrees), ZenithMath.DefaultTolerance));
         set {
             _accessor.SetValueDouble(nameof(ZenithToleranceDegrees), ZenithMath.ClampTolerance(value));
+            Log(nameof(ZenithToleranceDegrees), ZenithMath.ClampTolerance(value));
             Raise();
         }
     }
@@ -37,6 +40,7 @@ public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
         get => _accessor.GetValueBoolean(nameof(AutoZenithEnabled), false);
         set {
             _accessor.SetValueBoolean(nameof(AutoZenithEnabled), value);
+            Log(nameof(AutoZenithEnabled), value);
             Raise();
         }
     }
@@ -45,6 +49,7 @@ public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
         get => _accessor.GetValueEnum(nameof(RequiredPierSide), RequiredPierSide.Either);
         set {
             _accessor.SetValueEnum(nameof(RequiredPierSide), value);
+            Log(nameof(RequiredPierSide), value);
             Raise();
         }
     }
@@ -53,6 +58,7 @@ public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
         get => _accessor.GetValueBoolean(nameof(AllowRawCommands), false);
         set {
             _accessor.SetValueBoolean(nameof(AllowRawCommands), value);
+            Log(nameof(AllowRawCommands), value);
             Raise();
         }
     }
@@ -69,6 +75,9 @@ public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
         Raise(nameof(RequiredPierSide));
         Raise(nameof(AllowRawCommands));
     }
+
+    private static void Log(string setting, object value)
+        => Logger.Info($"Flat Panel Protect: {setting} = {System.Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)}");
 
     private void Raise([CallerMemberName] string? name = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

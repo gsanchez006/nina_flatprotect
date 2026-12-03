@@ -23,12 +23,22 @@ public sealed class FakeObservatory : IObservatory {
     public Func<Coordinates, PierSide>? DestinationPierSideFor { get; set; }
 
     public Func<CancellationToken, Task<bool>> UnparkResult { get; set; } = _ => Task.FromResult(true);
-    public Func<CancellationToken, Task<bool>> ParkResult { get; set; } = _ => Task.FromResult(true);
+    /// <summary>Default: succeeds and the scope then reports parked.</summary>
+    public Func<CancellationToken, Task<bool>> ParkResult { get; set; }
+    /// <summary>Default: succeeds and the scope then reports at home.</summary>
+    public Func<CancellationToken, Task<bool>> FindHomeResult { get; set; }
     public Func<Coordinates, CancellationToken, Task<bool>> SlewToCoordinatesResult { get; set; } = (_, _) => Task.FromResult(true);
-    public Func<double, double, CancellationToken, Task<bool>> SlewToAltAzResult { get; set; } = (_, _, _) => Task.FromResult(true);
+    /// <summary>Default: succeeds and the scope then reports that altitude and azimuth.</summary>
+    public Func<double, double, CancellationToken, Task<bool>> SlewToAltAzResult { get; set; }
     public Func<bool, bool> SetTrackingResult { get; set; } = _ => true;
     public Func<CancellationToken, Task<bool>> StopGuidingResult { get; set; } = _ => Task.FromResult(true);
     public Func<CancellationToken, Task<bool>> StartGuidingResult { get; set; } = _ => Task.FromResult(true);
+
+    public FakeObservatory() {
+        ParkResult = _ => { State = State with { AtPark = true, Tracking = false }; return Task.FromResult(true); };
+        FindHomeResult = _ => { State = State with { AtHome = true, Tracking = false }; return Task.FromResult(true); };
+        SlewToAltAzResult = (alt, az, _) => { State = State with { AltitudeDeg = alt, AzimuthDeg = az }; return Task.FromResult(true); };
+    }
 
     /// <summary>Runs at every <see cref="GetScopeState"/> read, before the state is returned.</summary>
     public Action? OnGetScopeState { get; set; }
@@ -51,6 +61,11 @@ public sealed class FakeObservatory : IObservatory {
     public Task<bool> ParkAsync(CancellationToken token) {
         Calls.Add("park");
         return ParkResult(token);
+    }
+
+    public Task<bool> FindHomeAsync(CancellationToken token) {
+        Calls.Add("findhome");
+        return FindHomeResult(token);
     }
 
     public Task<bool> SlewToCoordinatesAsync(Coordinates target, CancellationToken token) {

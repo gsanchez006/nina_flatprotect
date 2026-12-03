@@ -210,7 +210,8 @@ That is the intended outcome.
 
    Otherwise refuse with the reason, for example *"Auto-zenith refused: roof shutter is Closed"*. A device that is not
    connected is not checked. Re-check both just before each slew (zenith and return).
-1. **Record:** `AtPark`, `TrackingEnabled`, current RA/Dec (`GetCurrentPosition()`), and current altitude/azimuth.
+1. **Record:** `AtPark`, `AtHome`, `TrackingEnabled`, `AlignmentMode`, side of pier, current RA/Dec, current
+   altitude/azimuth, and the local sidereal time.
 2. **If parked:** call `UnparkTelescope`. If that fails, refuse.
 3. **Slew to zenith:** use equatorial coordinates RA = local sidereal time and Dec = site latitude, through
    `ITelescopeMediator.SlewToCoordinatesAsync`, so NINA's dome sync and settle time apply.
@@ -227,7 +228,20 @@ That is the intended outcome.
    - was parked → `ParkTelescope`;
    - was tracking → `SlewToCoordinatesAsync` to the recorded RA/Dec, so the scope returns to its target even though
      time has passed, and tracking resumes;
-   - was neither → `SlewToTopocentricCoordinates` to the recorded altitude/azimuth, and leave tracking off.
+   - was at home → `FindHome`. Home is a mechanical position that coordinates cannot restore;
+   - was neither, equatorial mount → `SlewToCoordinatesAsync` to the same hour angle and Dec (recorded RA plus the
+     sidereal time that has passed, same epoch), then `SetTrackingEnabled(false)`. If `DestinationSideOfPier` says the
+     slew would end on the other side of the pier, do not slew: report the error and leave the scope at zenith;
+   - was neither, alt-az mount → `SlewToTopocentricCoordinates` to the recorded altitude/azimuth, tracking off.
+
+   *Changed in 1.0.1 after a hardware test.* 1.0.0 returned every stationary scope by altitude/azimuth. A German
+   equatorial mount at its home position points at the pole, where altitude/azimuth does not fix the RA axis angle:
+   GSServer came back pointing at the pole with the RA axis turned 90° and the pier side flipped.
+
+   After any return, read the telescope and check it is back: `AtPark`, `AtHome`, or within 1° of the recorded
+   position (and on the recorded side of pier for the hour-angle return). NINA's `SlewAsyncInternal` returns `true`
+   even when the driver's slew threw (`AscomTelescope.SlewToAltAz` logs the error and returns `false`, which the
+   view model ignores), so the mediator's result alone does not show a refused slew.
 8. **If the panel did not reach the requested state**, do not move the scope. The arm may be part-way through its
    swing. Report the error and return `false`.
 9. **If the return slew or park fails**, report the error. The panel move itself succeeded, so `Open`/`Close` still
@@ -236,7 +250,7 @@ That is the intended outcome.
 Other rules for auto-zenith:
 - **No mount park support.** NINA's `ParkTelescope` already handles mounts that cannot park by slewing to the pole and
   stopping tracking (`TelescopeVM.cs:152`). A scope in that state has `AtPark = false` and tracking off, so it returns
-  by altitude/azimuth.
+  as a stationary scope (same hour angle on an equatorial mount).
 - **Cancellation.** The caller's token is passed to every slew. Manual buttons pass `CancellationToken.None`. If
   cancelled mid-flow, stop and leave the scope where it is. Never move the panel after a cancellation.
 - **Guiding (my call).** If NINA's guider is guiding when auto-zenith starts, stop guiding before the zenith slew and
