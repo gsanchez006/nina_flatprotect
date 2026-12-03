@@ -1,0 +1,72 @@
+<ResourceDictionary
+    x:Class="NINA.Plugin.FlatPanelProtect.Options"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Shown in NINA's Options > Plugins tab. The key MUST match the AssemblyTitle: "Flat Panel Protect" + "_Options" -->
+    <Style x:Key="FlatPanelProtectStatusText" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Text}" Value="Failed">
+                <Setter Property="Foreground" Value="Red" />
+                <Setter Property="FontWeight" Value="Bold" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <DataTemplate x:Key="Flat Panel Protect_Options">
+        <StackPanel Orientation="Vertical" Margin="10">
+            <TextBlock Text="Flat Panel Protect" FontSize="14" FontWeight="Bold"
+                       Foreground="{DynamicResource PrimaryBrush}" Margin="0,0,0,10" />
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10" Background="Transparent"
+                        ToolTip="When on, the flat panel can only open or close while the telescope is at zenith.">
+                <CheckBox IsChecked="{Binding Settings.GuardEnabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBlock Text="Enable guard" VerticalAlignment="Center" FontWeight="Bold"
+                           Foreground="{DynamicResource PrimaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10" Background="Transparent"
+                        ToolTip="How many degrees from straight up (altitude 90) still count as zenith, between 0.1 and 10.">
+                <TextBlock Text="Zenith tolerance (degrees)" VerticalAlignment="Center" Margin="0,0,10,0"
+                           Foreground="{DynamicResource PrimaryBrush}" />
+                <TextBox Width="60" Text="{Binding Settings.ZenithToleranceDegrees, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10" Background="Transparent"
+                        IsEnabled="{Binding Settings.AutoZenithEditable}"
+                        ToolTipService.ShowOnDisabled="True"
+                        ToolTip="When on, the plugin slews the telescope to zenith before a panel move and back afterwards; needs the guard enabled.">
+                <CheckBox IsChecked="{Binding Settings.AutoZenithEnabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBlock Text="Slew to zenith automatically" VerticalAlignment="Center"
+                           Foreground="{DynamicResource PrimaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10" Background="Transparent"
+                        ToolTip="Which side of the pier the mount must be on at zenith; Either accepts both.">
+                <TextBlock Text="Required pier side" VerticalAlignment="Center" Margin="0,0,10,0"
+                           Foreground="{DynamicResource PrimaryBrush}" />
+                <ComboBox Width="100" ItemsSource="{Binding PierSideOptions}" SelectedItem="{Binding Settings.RequiredPierSide, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10" Background="Transparent"
+                        ToolTip="When off, raw driver commands to the flat panel are blocked, because they could move the cover unguarded.">
+                <CheckBox IsChecked="{Binding Settings.AllowRawCommands, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBlock Text="Allow raw driver commands" VerticalAlignment="Center"
+                           Foreground="{DynamicResource PrimaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,5,0,0" Background="Transparent"
+                        ToolTip="Whether the guard is installed on the flat panel; Failed means it is NOT protecting.">
+                <TextBlock Text="Flat panel guard: " Foreground="{DynamicResource PrimaryBrush}" />
+                <TextBlock Text="{Binding PanelStatusText}" Style="{StaticResource FlatPanelProtectStatusText}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,5,0,0" Background="Transparent"
+                        ToolTip="Whether the guard is installed on the telescope; Failed means it is NOT protecting.">
+                <TextBlock Text="Telescope guard: " Foreground="{DynamicResource PrimaryBrush}" />
+                <TextBlock Text="{Binding TelescopeStatusText}" Style="{StaticResource FlatPanelProtectStatusText}" />
+            </StackPanel>
+        </StackPanel>
+    </DataTemplate>
+
+</ResourceDictionary>
