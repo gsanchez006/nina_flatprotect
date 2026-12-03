@@ -19,6 +19,9 @@ public sealed class FakeObservatory : IObservatory {
     public double LstHours { get; set; }
     public PierSide DestinationPierSide { get; set; } = PierSide.pierUnknown;
 
+    /// <summary>When set, overrides <see cref="DestinationPierSide"/> per target.</summary>
+    public Func<Coordinates, PierSide>? DestinationPierSideFor { get; set; }
+
     public Func<CancellationToken, Task<bool>> UnparkResult { get; set; } = _ => Task.FromResult(true);
     public Func<CancellationToken, Task<bool>> ParkResult { get; set; } = _ => Task.FromResult(true);
     public Func<Coordinates, CancellationToken, Task<bool>> SlewToCoordinatesResult { get; set; } = (_, _) => Task.FromResult(true);
@@ -32,7 +35,7 @@ public sealed class FakeObservatory : IObservatory {
     public bool? GetIsSafe() => IsSafe;
     public bool IsGuiding => Guiding;
     public double LocalSiderealTimeHours() => LstHours;
-    public PierSide DestinationSideOfPier(Coordinates target) => DestinationPierSide;
+    public PierSide DestinationSideOfPier(Coordinates target) => DestinationPierSideFor?.Invoke(target) ?? DestinationPierSide;
 
     public Task<bool> UnparkAsync(CancellationToken token) {
         Calls.Add("unpark");

@@ -1,0 +1,277 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using NINA.Astrometry;
+using NINA.Core.Enum;
+using NINA.Equipment.Interfaces;
+using NINA.Plugin.FlatPanelProtect.Guard;
+using NINA.Plugin.FlatPanelProtect.Tests.Fakes;
+using Xunit;
+
+namespace NINA.Plugin.FlatPanelProtect.Tests;
+
+public class ZenithGateAutoZenithTests {
+    private readonly FakeSettings _settings = new() { AutoZenithEnabled = true };
+    private readonly FakeObservatory _obs = new();
+    private readonly RecordingNotifier _notifier = new();
+    private int _panelMoves;
+
+    private ZenithGate CreateGate() => new(_settings, _obs, () => false, _notifier);
+
+    private static readonly Coordinates Home = new(Angle.ByHours(3), Angle.ByDegree(20), Epoch.JNOW);
+
+    private static ScopeState Scope(double alt = 40, bool tracking = true, bool park = false, bool connected = true,
+        PierSide side = PierSide.pierEast, Coordinates? pos = null)
+        => new(connected, false, park, tracking, alt, 123, side, pos ?? (tracking ? Home : null), 40, -3);
+
+    private Task<bool> Panel(CancellationToken _) { _panelMoves++; return Task.FromResult(true); }
+
+    private Task<bool> Run(CoverMove move = CoverMove.Open, Func<CoverState>? cover = null, CancellationToken token = default)
+        => CreateGate().RunAsync(move, Panel, cover ?? (() => move == CoverMove.Open ? CoverState.Open : CoverState.Closed), token);
+
+    /// <summary>After any equatorial slew the scope reports being at zenith.</summary>
+    private void SlewArrivesAtZenith() {
+        _obs.SlewToCoordinatesResult = (_, _) => {
+            _obs.State = Scope(alt: 89.8, tracking: true);
+            return Task.FromResult(true);
+        };
+    }
+
+    [Fact]
+    public async Task Tracking_scope_goes_to_zenith_moves_panel_and_returns_to_same_RA_Dec() {
+        _obs.State = Scope();
+        var targets = new List<Coordinates>();
+        _obs.SlewToCoordinatesResult = (t, _) => {
+            targets.Add(t);
+            _obs.State = Scope(alt: 89.8);
+            return Task.FromResult(true);
+        };
+
+        Assert.True(await Run());
+
+        Assert.Equal(new[] { "slew:eq", "tracking:false", "slew:eq" }, _obs.Calls);
+        Assert.Equal(1, _panelMoves);
+        Assert.Same(Home, targets[1]);
+        Assert.Empty(_notifier.Errors);
+    }
+
+    [Fact]
+    public async Task Parked_scope_is_unparked_then_reparked() {
+        _obs.State = Scope(park: true, tracking: false);
+        SlewArrivesAtZenith();
+
+        await Run();
+
+        Assert.Equal(new[] { "unpark", "slew:eq", "tracking:false", "park" }, _obs.Calls);
+    }
+
+    [Fact]
+    public async Task Stationary_scope_returns_by_alt_az() {
+        _obs.State = Scope(alt: 55, tracking: false);
+        SlewArrivesAtZenith();
+        double? alt = null, az = null;
+        _obs.SlewToAltAzResult = (a, z, _) => { alt = a; az = z; return Task.FromResult(true); };
+
+        await Run();
+
+        Assert.Equal("slew:altaz", _obs.Calls[^1]);
+        Assert.Equal(55, alt);
+        Assert.Equal(123, az);
+    }
+
+    [Fact]
+    public async Task Closed_roof_refuses_before_any_motion() {
+        _obs.State = Scope();
+        _obs.Shutter = ShutterState.ShutterClosed;
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Empty(_obs.Calls);
+        Assert.Equal(0, _panelMoves);
+        Assert.Equal("Auto-zenith refused: roof shutter is ShutterClosed", ex.Message);
+        Assert.Equal(new[] { ex.Message }, _notifier.Errors);
+    }
+
+    [Fact]
+    public async Task Unsafe_refuses_before_any_motion() {
+        _obs.State = Scope();
+        _obs.IsSafe = false;
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Empty(_obs.Calls);
+        Assert.Equal("Auto-zenith refused: safety monitor reports unsafe", ex.Message);
+    }
+
+    [Fact]
+    public async Task Missing_dome_and_safety_monitor_are_not_checked() {
+        _obs.State = Scope();
+        _obs.Shutter = null;
+        _obs.IsSafe = null;
+        SlewArrivesAtZenith();
+
+        Assert.True(await Run());
+        Assert.Equal(1, _panelMoves);
+    }
+
+    [Fact]
+    public async Task Disconnected_scope_keeps_plain_refusal() {
+        _obs.State = ScopeState.Disconnected;
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Equal("Flat panel open refused: no telescope connected", ex.Message);
+        Assert.Empty(_obs.Calls);
+    }
+
+    [Fact]
+    public async Task Failed_slew_refuses_and_never_moves_panel() {
+        _obs.State = Scope();
+        _obs.SlewToCoordinatesResult = (_, _) => Task.FromResult(false);
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Equal("Auto-zenith refused: slew to zenith failed", ex.Message);
+        Assert.Equal(0, _panelMoves);
+        Assert.Equal(new[] { "slew:eq" }, _obs.Calls);
+    }
+
+    [Fact]
+    public async Task Failed_unpark_refuses() {
+        _obs.State = Scope(park: true, tracking: false);
+        _obs.UnparkResult = _ => Task.FromResult(false);
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Equal("Auto-zenith refused: unpark failed", ex.Message);
+        Assert.Equal(new[] { "unpark" }, _obs.Calls);
+    }
+
+    [Fact]
+    public async Task Telescope_disconnect_after_slew_refuses_and_never_moves_panel() {
+        _obs.State = Scope();
+        _obs.SlewToCoordinatesResult = (_, _) => {
+            _obs.State = ScopeState.Disconnected;
+            return Task.FromResult(true);
+        };
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Equal("Auto-zenith refused: scope not at zenith after slew (no telescope connected)", ex.Message);
+        Assert.Equal(0, _panelMoves);
+    }
+
+    [Fact]
+    public async Task Partial_panel_move_leaves_scope_at_zenith() {
+        _obs.State = Scope();
+        SlewArrivesAtZenith();
+
+        await Run(cover: () => CoverState.NeitherOpenNorClosed);
+
+        Assert.Equal(new[] { "slew:eq", "tracking:false" }, _obs.Calls);
+        Assert.Contains(_notifier.Errors, e => e.Contains("telescope left at zenith"));
+    }
+
+    [Fact]
+    public async Task Required_pier_side_picks_matching_candidate() {
+        _settings.RequiredPierSide = RequiredPierSide.West;
+        _obs.State = Scope();
+        _obs.LstHours = 5;
+        _obs.DestinationPierSideFor = c => c.RA > 5 ? PierSide.pierWest : PierSide.pierEast;
+        Coordinates? first = null;
+        _obs.SlewToCoordinatesResult = (t, _) => {
+            first ??= t;
+            _obs.State = Scope(alt: 89.8, side: PierSide.pierWest);
+            return Task.FromResult(true);
+        };
+
+        await Run();
+
+        Assert.True(first!.RA > 5);
+    }
+
+    [Fact]
+    public async Task Required_pier_side_with_no_match_refuses() {
+        _settings.RequiredPierSide = RequiredPierSide.East;
+        _obs.State = Scope();
+        _obs.DestinationPierSide = PierSide.pierUnknown;
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Equal("Auto-zenith refused: no zenith target lands on the East side of pier", ex.Message);
+        Assert.Empty(_obs.Calls);
+    }
+
+    [Fact]
+    public async Task Guiding_is_stopped_and_restarted_unless_reparked() {
+        _obs.State = Scope();
+        _obs.Guiding = true;
+        SlewArrivesAtZenith();
+
+        await Run();
+        Assert.Equal(new[] { "guide:stop", "slew:eq", "tracking:false", "slew:eq", "guide:start" }, _obs.Calls);
+
+        _obs.Calls.Clear();
+        _obs.State = Scope(park: true, tracking: false);
+        await Run();
+        Assert.Equal(new[] { "unpark", "guide:stop", "slew:eq", "tracking:false", "park" }, _obs.Calls);
+    }
+
+    [Fact]
+    public async Task Cancellation_before_panel_move_never_moves_panel() {
+        _obs.State = Scope();
+        using var cts = new CancellationTokenSource();
+        _obs.SlewToCoordinatesResult = (_, t) => {
+            cts.Cancel();
+            t.ThrowIfCancellationRequested();
+            return Task.FromResult(true);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(token: cts.Token));
+
+        Assert.Equal(0, _panelMoves);
+        Assert.Equal(new[] { "slew:eq" }, _obs.Calls);
+    }
+
+    [Fact]
+    public async Task Cancellation_after_slew_returns_before_panel_move() {
+        _obs.State = Scope();
+        using var cts = new CancellationTokenSource();
+        _obs.SlewToCoordinatesResult = (_, _) => {
+            _obs.State = Scope(alt: 89.8);
+            cts.Cancel();
+            return Task.FromResult(true);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(token: cts.Token));
+
+        Assert.Equal(0, _panelMoves);
+    }
+
+    [Fact]
+    public async Task Already_at_zenith_moves_without_slewing() {
+        _obs.State = Scope(alt: 89.5);
+
+        Assert.True(await Run());
+
+        Assert.Empty(_obs.Calls);
+        Assert.Equal(1, _panelMoves);
+    }
+
+    [Fact]
+    public async Task Roof_closing_during_move_reports_return_failure_without_throwing() {
+        _obs.State = Scope();
+        SlewArrivesAtZenith();
+        var gate = CreateGate();
+
+        var result = await gate.RunAsync(CoverMove.Open, _ => {
+            _obs.Shutter = ShutterState.ShutterClosed;
+            return Task.FromResult(true);
+        }, () => CoverState.Open, CancellationToken.None);
+
+        Assert.True(result);
+        Assert.Equal(new[] { "slew:eq", "tracking:false" }, _obs.Calls);
+        Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: roof closed"));
+    }
+}

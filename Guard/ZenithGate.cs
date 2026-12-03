@@ -2,6 +2,8 @@ using System;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using NINA.Astrometry;
+using NINA.Core.Enum;
 using NINA.Equipment.Interfaces;
 
 namespace NINA.Plugin.FlatPanelProtect.Guard;
@@ -29,6 +31,7 @@ public sealed class ZenithGate {
         var guardEnabled = _settings.GuardEnabled;
         var tolerance = ZenithMath.ClampTolerance(_settings.ZenithToleranceDegrees);
         var requiredPierSide = _settings.RequiredPierSide;
+        var autoZenith = _settings.AutoZenithEnabled;
 
         if (!guardEnabled) {
             return await panelMove(token).ConfigureAwait(false);
@@ -42,8 +45,10 @@ public sealed class ZenithGate {
 
             var reason = CheckAtZenith(_observatory.GetScopeState(), tolerance, requiredPierSide);
             if (reason != null) {
-                // Task 4: the auto-zenith branch slots in here; until then a failed check always refuses.
-                throw Refuse(move, reason);
+                if (!autoZenith) {
+                    throw Refuse(move, reason);
+                }
+                return await RunAutoZenithAsync(move, panelMove, coverState, tolerance, requiredPierSide, token).ConfigureAwait(false);
             }
 
             return await RunPanelMoveAsync(panelMove, token).ConfigureAwait(false);
@@ -67,6 +72,122 @@ public sealed class ZenithGate {
             return $"telescope is on side of pier {s.SideOfPier}, {required} required";
         }
         return null;
+    }
+
+    private async Task<bool> RunAutoZenithAsync(CoverMove move, Func<CancellationToken, Task<bool>> panelMove, Func<CoverState> coverState,
+        double tolerance, RequiredPierSide required, CancellationToken token) {
+        var op = move == CoverMove.Open ? "open" : "close";
+
+        // 1. A missing telescope keeps the plain refusal wording; then roof and safety.
+        var before = _observatory.GetScopeState();
+        if (!before.Connected) {
+            throw Refuse(move, "no telescope connected");
+        }
+        var blocked = CheckRoofAndSafety();
+        if (blocked != null) {
+            throw RefuseAuto(blocked.Value.Refusal);
+        }
+
+        // 2-3. Record the starting state, unpark if needed.
+        var wasGuiding = _observatory.IsGuiding;
+        if (before.AtPark && !await _observatory.UnparkAsync(token).ConfigureAwait(false)) {
+            throw RefuseAuto("unpark failed");
+        }
+
+        // 4. Pick the zenith target.
+        var target = PickTarget(before, tolerance, required);
+
+        // 5-6. Stop guiding, re-check roof and safety, slew.
+        if (wasGuiding) {
+            await _observatory.StopGuidingAsync(token).ConfigureAwait(false);
+        }
+        blocked = CheckRoofAndSafety();
+        if (blocked != null) {
+            throw RefuseAuto(blocked.Value.Refusal);
+        }
+        if (!await _observatory.SlewToCoordinatesAsync(target, token).ConfigureAwait(false)) {
+            throw RefuseAuto("slew to zenith failed");
+        }
+
+        // 7. Never move the panel unless the scope really is at zenith now.
+        var recheck = CheckAtZenith(_observatory.GetScopeState(), tolerance, required);
+        if (recheck != null) {
+            throw RefuseAuto($"scope not at zenith after slew ({recheck})");
+        }
+
+        // 8. Stop tracking so the scope does not drift off zenith during the swing.
+        if (!_observatory.SetTracking(false)) {
+            _notifier.Info("Could not stop telescope tracking before the flat panel move; continuing.");
+        }
+
+        // 9. Never move the panel once cancelled.
+        token.ThrowIfCancellationRequested();
+        var result = await RunPanelMoveAsync(panelMove, token).ConfigureAwait(false);
+
+        // 10. A partial move leaves the scope where it is.
+        var expected = move == CoverMove.Open ? CoverState.Open : CoverState.Closed;
+        var state = coverState();
+        if (state != expected) {
+            _notifier.Error($"Flat panel {op} did not complete (cover state {state}); telescope left at zenith");
+            return result;
+        }
+
+        // 11-12. Return the scope.
+        var failure = await ReturnScopeAsync(before, token).ConfigureAwait(false);
+        if (failure != null) {
+            _notifier.Error($"Flat panel {op} done, but returning the telescope failed: {failure}");
+        } else if (wasGuiding && !before.AtPark) {
+            await _observatory.StartGuidingAsync(token).ConfigureAwait(false);
+        }
+
+        // 13.
+        return result;
+    }
+
+    /// <summary>Failure text for the return trip, or null on success.</summary>
+    private async Task<string?> ReturnScopeAsync(ScopeState before, CancellationToken token) {
+        var blocked = CheckRoofAndSafety();
+        if (blocked != null) {
+            return blocked.Value.Short;
+        }
+        if (before.AtPark) {
+            return await _observatory.ParkAsync(token).ConfigureAwait(false) ? null : "park";
+        }
+        var ok = before.Tracking && before.Position != null
+            ? await _observatory.SlewToCoordinatesAsync(before.Position, token).ConfigureAwait(false)
+            : await _observatory.SlewToAltAzAsync(before.AltitudeDeg, before.AzimuthDeg, token).ConfigureAwait(false);
+        return ok ? null : "slew back";
+    }
+
+    private Coordinates PickTarget(ScopeState before, double tolerance, RequiredPierSide required) {
+        var candidates = ZenithMath.ZenithCandidates(_observatory.LocalSiderealTimeHours(), before.SiteLatitudeDeg, required, tolerance);
+        if (required == RequiredPierSide.Either) {
+            return candidates[0];
+        }
+        var wanted = required == RequiredPierSide.East ? PierSide.pierEast : PierSide.pierWest;
+        foreach (var candidate in candidates) {
+            if (_observatory.DestinationSideOfPier(candidate) == wanted) {
+                return candidate;
+            }
+        }
+        throw RefuseAuto($"no zenith target lands on the {required} side of pier");
+    }
+
+    private (string Refusal, string Short)? CheckRoofAndSafety() {
+        var shutter = _observatory.GetShutterState();
+        if (shutter != null && shutter != ShutterState.ShutterOpen) {
+            return ($"roof shutter is {shutter}", "roof closed");
+        }
+        if (_observatory.GetIsSafe() == false) {
+            return ("safety monitor reports unsafe", "unsafe");
+        }
+        return null;
+    }
+
+    private GuardRefusedException RefuseAuto(string reason) {
+        var message = $"Auto-zenith refused: {reason}";
+        _notifier.Error(message);
+        return new GuardRefusedException(message);
     }
 
     private async Task<bool> RunPanelMoveAsync(Func<CancellationToken, Task<bool>> panelMove, CancellationToken token) {
