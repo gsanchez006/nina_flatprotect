@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using NINA.Astrometry;
@@ -14,16 +16,39 @@ namespace NINA.Plugin.FlatPanelProtect.Devices;
 /// Wraps NINA's telescope so nothing can slew, park or flip the mount while the flat panel
 /// is mid-swing. Everything else forwards to <see cref="Inner"/>.
 /// </summary>
+/// <remarks>
+/// Async motion requested during a swing waits for the swing to end (capped), then runs.
+/// Jogging (<see cref="MoveAxis"/>) is ignored during a swing instead of throwing, because
+/// NINA calls it on the UI thread where an exception opens the shut-down prompt.
+/// </remarks>
 public sealed class GuardedTelescope : ITelescope {
-    private readonly Func<bool> _panelMoveInProgress;
+    private readonly Func<bool> _swingInProgress;
     private readonly IGuardNotifier _notifier;
+    private int _motionInFlight;
 
-    public GuardedTelescope(ITelescope inner, Func<bool> panelMoveInProgress, IGuardNotifier notifier) {
+    public GuardedTelescope(ITelescope inner, Func<bool> swingInProgress, IGuardNotifier notifier)
+        : this(inner, swingInProgress, notifier, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(120)) { }
+
+    internal GuardedTelescope(ITelescope inner, Func<bool> swingInProgress, IGuardNotifier notifier, TimeSpan pollInterval, TimeSpan maxWait) {
         Inner = inner;
-        _panelMoveInProgress = panelMoveInProgress;
+        _swingInProgress = swingInProgress;
         _notifier = notifier;
+        PollInterval = pollInterval;
+        MaxWait = maxWait;
         Inner.PropertyChanged += OnInnerPropertyChanged;
     }
+
+    /// <summary>How often a waiting motion request re-checks the swing.</summary>
+    internal TimeSpan PollInterval { get; }
+
+    /// <summary>How long a motion request waits for a swing before it is refused.</summary>
+    internal TimeSpan MaxWait { get; }
+
+    /// <summary>
+    /// True from just before an async motion member checks the swing until the inner motion task completes.
+    /// The zenith gate reads this after raising its own flag, so a slew and a swing can never both start.
+    /// </summary>
+    internal bool MotionInFlight => Volatile.Read(ref _motionInFlight) > 0;
 
     public ITelescope Inner { get; }
 
@@ -32,48 +57,72 @@ public sealed class GuardedTelescope : ITelescope {
     private void OnInnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(e.PropertyName));
 
-    private void BlockIfPanelMoving(string member) {
-        if (_panelMoveInProgress()) {
-            var message = $"Telescope {member} blocked: flat panel is moving";
-            _notifier.Error(message);
-            throw new GuardRefusedException(message);
+    /// <summary>
+    /// Waits until no swing is in progress, leaving the in-flight counter raised on return.
+    /// The counter is raised before each swing check (Interlocked is a full fence), so the gate,
+    /// which raises its flag before reading the counter, and this method can never both proceed.
+    /// </summary>
+    private async Task EnterMotionAsync(string member, CancellationToken token) {
+        var waited = Stopwatch.StartNew();
+        while (true) {
+            Interlocked.Increment(ref _motionInFlight);
+            bool swing;
+            try {
+                swing = _swingInProgress();
+            } catch {
+                Interlocked.Decrement(ref _motionInFlight);
+                throw;
+            }
+            if (!swing) {
+                return;
+            }
+            Interlocked.Decrement(ref _motionInFlight);
+
+            if (waited.Elapsed >= MaxWait) {
+                var message = $"Telescope {member} blocked: flat panel still moving after {MaxWait.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} s";
+                _notifier.Error(message);
+                throw new GuardRefusedException(message);
+            }
+            await Task.Delay(PollInterval, token).ConfigureAwait(false);
         }
     }
 
-    // Motion, blocked while the panel moves
-    public Task<bool> MeridianFlip(Coordinates targetCoordinates, CancellationToken token) {
-        BlockIfPanelMoving(nameof(MeridianFlip));
-        return Inner.MeridianFlip(targetCoordinates, token);
+    private async Task<T> RunMotionAsync<T>(string member, CancellationToken token, Func<Task<T>> forward) {
+        await EnterMotionAsync(member, token).ConfigureAwait(false);
+        try {
+            return await forward().ConfigureAwait(false);
+        } finally {
+            Interlocked.Decrement(ref _motionInFlight);
+        }
     }
 
-    public Task<bool> SlewToCoordinates(Coordinates coordinates, CancellationToken token) {
-        BlockIfPanelMoving(nameof(SlewToCoordinates));
-        return Inner.SlewToCoordinates(coordinates, token);
-    }
+    private Task RunMotionAsync(string member, CancellationToken token, Func<Task> forward)
+        => RunMotionAsync(member, token, async () => { await forward().ConfigureAwait(false); return true; });
 
-    public Task<bool> SlewToAltAz(TopocentricCoordinates coordinates, CancellationToken token) {
-        BlockIfPanelMoving(nameof(SlewToAltAz));
-        return Inner.SlewToAltAz(coordinates, token);
-    }
+    // Motion: waits while the panel swings
+    public Task<bool> MeridianFlip(Coordinates targetCoordinates, CancellationToken token)
+        => RunMotionAsync(nameof(MeridianFlip), token, () => Inner.MeridianFlip(targetCoordinates, token));
 
-    public Task Park(CancellationToken token) {
-        BlockIfPanelMoving(nameof(Park));
-        return Inner.Park(token);
-    }
+    public Task<bool> SlewToCoordinates(Coordinates coordinates, CancellationToken token)
+        => RunMotionAsync(nameof(SlewToCoordinates), token, () => Inner.SlewToCoordinates(coordinates, token));
 
-    public Task Unpark(CancellationToken token) {
-        BlockIfPanelMoving(nameof(Unpark));
-        return Inner.Unpark(token);
-    }
+    public Task<bool> SlewToAltAz(TopocentricCoordinates coordinates, CancellationToken token)
+        => RunMotionAsync(nameof(SlewToAltAz), token, () => Inner.SlewToAltAz(coordinates, token));
 
-    public Task FindHome(CancellationToken token) {
-        BlockIfPanelMoving(nameof(FindHome));
-        return Inner.FindHome(token);
-    }
+    public Task Park(CancellationToken token)
+        => RunMotionAsync(nameof(Park), token, () => Inner.Park(token));
 
+    public Task Unpark(CancellationToken token)
+        => RunMotionAsync(nameof(Unpark), token, () => Inner.Unpark(token));
+
+    public Task FindHome(CancellationToken token)
+        => RunMotionAsync(nameof(FindHome), token, () => Inner.FindHome(token));
+
+    // Jogging: ignored while the panel swings. Never throws (UI thread, see remarks).
     public void MoveAxis(TelescopeAxes axis, double rate) {
-        if (rate != 0) {
-            BlockIfPanelMoving(nameof(MoveAxis));
+        if (rate != 0 && _swingInProgress()) {
+            _notifier.Error($"Telescope {nameof(MoveAxis)} blocked: flat panel is moving");
+            return;
         }
         Inner.MoveAxis(axis, rate);
     }
