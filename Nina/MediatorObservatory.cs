@@ -3,7 +3,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using NINA.Astrometry;
 using NINA.Core.Enum;
-using NINA.Core.Utility;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.Plugin.FlatPanelProtect.Devices;
@@ -17,10 +16,13 @@ public sealed class MediatorObservatory : IObservatory, IDisposable {
     private readonly IDomeMediator _dome;
     private readonly ISafetyMonitorMediator _safety;
     private readonly IGuiderMediator _guider;
+    private readonly IGuardNotifier _notifier;
     private volatile bool _isGuiding;
 
-    public MediatorObservatory(ITelescopeMediator telescope, IDomeMediator dome, ISafetyMonitorMediator safety, IGuiderMediator guider) {
+    public MediatorObservatory(ITelescopeMediator telescope, IDomeMediator dome, ISafetyMonitorMediator safety, IGuiderMediator guider,
+                               IGuardNotifier notifier) {
         _telescope = telescope;
+        _notifier = notifier;
         _dome = dome;
         _safety = safety;
         _guider = guider;
@@ -72,7 +74,7 @@ public sealed class MediatorObservatory : IObservatory, IDisposable {
                 AltAzMount: scope.AlignmentMode == AlignmentMode.AltAz);
         } catch (Exception ex) {
             // Fail closed: the gate refuses when no telescope is connected.
-            Logger.Error("Reading the live telescope state failed", ex);
+            _notifier.LogError("Flat Panel Protect: reading the live telescope state failed", ex);
             return ScopeState.Disconnected;
         }
     }

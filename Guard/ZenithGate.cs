@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using NINA.Astrometry;
 using NINA.Core.Enum;
-using NINA.Core.Utility;
 using NINA.Equipment.Interfaces;
 
 namespace NINA.Plugin.FlatPanelProtect.Guard;
@@ -176,7 +175,7 @@ public sealed class ZenithGate {
                 await _observatory.StartGuidingAsync(token).ConfigureAwait(false);
             }
         } catch (Exception ex) when (ex is not OperationCanceledException) {
-            Logger.Error($"Returning the telescope after the flat panel {op} failed", ex);
+            _notifier.LogError($"Flat Panel Protect: returning the telescope after the flat panel {op} failed", ex);
             failure = before.AtPark ? "park" : before.AtHome && !before.Tracking ? "find home" : "slew back";
         }
         if (failure != null) {
