@@ -40,7 +40,7 @@ public sealed class ZenithGate {
                 throw Refuse(move, "telescope guard is not installed, so the scope could move during the swing");
             }
 
-            var reason = Check(move, _observatory.GetScopeState(), tolerance, requiredPierSide);
+            var reason = CheckAtZenith(_observatory.GetScopeState(), tolerance, requiredPierSide);
             if (reason != null) {
                 // Task 4: the auto-zenith branch slots in here; until then a failed check always refuses.
                 throw Refuse(move, reason);
@@ -52,10 +52,8 @@ public sealed class ZenithGate {
         }
     }
 
-    internal string? CheckAtZenith(CoverMove move, ScopeState s)
-        => Check(move, s, ZenithMath.ClampTolerance(_settings.ZenithToleranceDegrees), _settings.RequiredPierSide);
-
-    private static string? Check(CoverMove move, ScopeState s, double tolerance, RequiredPierSide required) {
+    /// <summary>Refusal reason, or null at zenith. Takes the per-call settings snapshot; never reads settings itself.</summary>
+    internal static string? CheckAtZenith(ScopeState s, double tolerance, RequiredPierSide required) {
         if (!s.Connected) {
             return "no telescope connected";
         }

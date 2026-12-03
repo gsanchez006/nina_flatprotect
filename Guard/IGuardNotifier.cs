@@ -11,6 +11,7 @@ public interface IGuardNotifier {
 public sealed class NinaGuardNotifier : IGuardNotifier {
     public void Error(string message) {
         Logger.Error(message);
+        // NINA's ShowError keeps the error toast up for 24 h.
         Notification.ShowError(message);
     }
 
