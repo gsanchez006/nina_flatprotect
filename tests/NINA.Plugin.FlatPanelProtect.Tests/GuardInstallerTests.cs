@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using NINA.Equipment.Equipment.MyFlatDevice;
+using NINA.Equipment.Equipment.MyTelescope;
+using NINA.Equipment.Interfaces;
+using NINA.Equipment.Interfaces.Mediator;
+using NINA.Plugin.FlatPanelProtect.Devices;
+using NINA.Plugin.FlatPanelProtect.Guard;
+using NINA.Plugin.FlatPanelProtect.Nina;
+using NINA.Plugin.FlatPanelProtect.Tests.Fakes;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using Xunit;
+
+namespace NINA.Plugin.FlatPanelProtect.Tests;
+
+public class GuardInstallerTests {
+    private sealed class FakeFlatVm {
+        public IFlatDevice? FlatDevice { get; private set; }
+        public void Set(IFlatDevice? d) => FlatDevice = d;
+    }
+
+    private sealed class FakeTelescopeVm {
+        public ITelescope? Telescope { get; private set; }
+        public void Set(ITelescope? d) => Telescope = d;
+    }
+
+    private readonly IFlatDeviceMediator _flat = Substitute.For<IFlatDeviceMediator>();
+    private readonly ITelescopeMediator _telescope = Substitute.For<ITelescopeMediator>();
+    private readonly RecordingNotifier _notifier = new();
+    private readonly FakeSettings _settings = new();
+    private readonly FakeObservatory _observatory = new();
+    private int _flatWraps;
+
+    private GuardInstaller Create() {
+        var gate = new ZenithGate(_settings, _observatory, () => false, _notifier);
+        return new GuardInstaller(_flat, _telescope,
+            d => { _flatWraps++; return new GuardedFlatDevice(d, gate, _settings, _notifier); },
+            t => new GuardedTelescope(t, () => false, _notifier),
+            _notifier);
+    }
+
+    private Task RaiseFlatConnected(object sender) {
+        _flat.Connected += Raise.Event<Func<object, EventArgs, Task>>(sender, EventArgs.Empty);
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Connected_event_installs_and_sets_state() {
+        using var sut = Create();
+        var vm = new FakeFlatVm();
+        var inner = Substitute.For<IFlatDevice>();
+        vm.Set(inner);
+        var changed = new List<string?>();
+        sut.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        await RaiseFlatConnected(vm);
+
+        Assert.Equal(GuardInstallState.Installed, sut.PanelState);
+        var wrapper = Assert.IsType<GuardedFlatDevice>(vm.FlatDevice);
+        Assert.Same(inner, wrapper.Inner);
+        Assert.Contains(nameof(GuardInstaller.PanelState), changed);
+        Assert.Empty(_notifier.Errors);
+    }
+
+    [Fact]
+    public async Task Failed_install_sets_Failed_and_notifies() {
+        using var sut = Create();
+
+        await RaiseFlatConnected(new object());
+
+        Assert.Equal(GuardInstallState.Failed, sut.PanelState);
+        Assert.Contains(_notifier.Errors, e => e.Contains("guard NOT active on the flat panel"));
+    }
+
+    [Fact]
+    public async Task Telescope_failure_sets_TelescopeGuardMissing() {
+        using var sut = Create();
+        var changed = new List<string?>();
+        sut.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        _telescope.Connected += Raise.Event<Func<object, EventArgs, Task>>(new object(), EventArgs.Empty);
+
+        Assert.Equal(GuardInstallState.Failed, sut.TelescopeState);
+        Assert.True(sut.TelescopeGuardMissing);
+        Assert.Contains(nameof(GuardInstaller.TelescopeGuardMissing), changed);
+        Assert.Contains(_notifier.Errors, e => e.Contains("guard NOT active on the telescope"));
+    }
+
+    [Fact]
+    public void Telescope_connect_installs_wrapper() {
+        using var sut = Create();
+        var vm = new FakeTelescopeVm();
+        vm.Set(Substitute.For<ITelescope>());
+
+        _telescope.Connected += Raise.Event<Func<object, EventArgs, Task>>(vm, EventArgs.Empty);
+
+        Assert.Equal(GuardInstallState.Installed, sut.TelescopeState);
+        Assert.False(sut.TelescopeGuardMissing);
+        Assert.IsType<GuardedTelescope>(vm.Telescope);
+    }
+
+    [Fact]
+    public async Task Disconnect_resets_state() {
+        using var sut = Create();
+        var vm = new FakeFlatVm();
+        vm.Set(Substitute.For<IFlatDevice>());
+        await RaiseFlatConnected(vm);
+        Assert.Equal(GuardInstallState.Installed, sut.PanelState);
+
+        _flat.Disconnected += Raise.Event<Func<object, EventArgs, Task>>(vm, EventArgs.Empty);
+
+        Assert.Equal(GuardInstallState.NotConnected, sut.PanelState);
+    }
+
+    [Fact]
+    public async Task Reconnect_with_same_inner_device_wraps_only_once() {
+        using var sut = Create();
+        var vm = new FakeFlatVm();
+        var inner = Substitute.For<IFlatDevice>();
+        vm.Set(inner);
+
+        await RaiseFlatConnected(vm);
+        var first = vm.FlatDevice;
+        _flat.Disconnected += Raise.Event<Func<object, EventArgs, Task>>(vm, EventArgs.Empty);
+        vm.Set(inner); // NINA reassigns the raw device on reconnect
+        await RaiseFlatConnected(vm);
+
+        Assert.Equal(1, _flatWraps);
+        Assert.Same(first, vm.FlatDevice);
+        Assert.Equal(GuardInstallState.Installed, sut.PanelState);
+    }
+
+    [Fact]
+    public void InstallOnAlreadyConnected_fails_loudly_when_handler_not_found() {
+        // A substitute mediator has no "handler" field.
+        _flat.GetInfo().Returns(new FlatDeviceInfo { Connected = true });
+        _telescope.GetInfo().Returns(new TelescopeInfo { Connected = false });
+        using var sut = Create();
+
+        sut.InstallOnAlreadyConnected();
+
+        Assert.Equal(GuardInstallState.Failed, sut.PanelState);
+        Assert.Contains(_notifier.Errors, e => e.Contains("guard NOT active on the flat panel"));
+        Assert.Equal(GuardInstallState.NotConnected, sut.TelescopeState);
+    }
+
+    [Fact]
+    public void InstallOnAlreadyConnected_fails_loudly_when_GetInfo_throws() {
+        _flat.GetInfo().Throws(new InvalidOperationException("nope"));
+        using var sut = Create();
+
+        sut.InstallOnAlreadyConnected();
+
+        Assert.Equal(GuardInstallState.Failed, sut.PanelState);
+        Assert.Contains(_notifier.Errors, e => e.Contains("nope"));
+    }
+
+    [Fact]
+    public void Dispose_unsubscribes() {
+        var sut = Create();
+        sut.Dispose();
+
+        _flat.Connected += Raise.Event<Func<object, EventArgs, Task>>(new object(), EventArgs.Empty);
+
+        Assert.Equal(GuardInstallState.NotConnected, sut.PanelState);
+    }
+}
