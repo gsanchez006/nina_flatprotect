@@ -31,10 +31,13 @@ public sealed class FlatPanelProtectPlugin : PluginBase, INotifyPropertyChanged 
             var notifier = new NinaGuardNotifier();
             _observatory = new MediatorObservatory(telescopeMediator, domeMediator, safetyMonitorMediator, guiderMediator);
             GuardInstaller? installer = null;
-            var gate = new ZenithGate(Settings, _observatory, () => installer!.TelescopeGuardMissing, () => false, notifier);
+            var gate = new ZenithGate(Settings, _observatory,
+                () => GuardSignals.TelescopeGuardMissing(installer),
+                () => GuardSignals.TelescopeMotionInFlight(telescopeMediator),
+                notifier);
             installer = new GuardInstaller(flatDeviceMediator, telescopeMediator,
                 d => new GuardedFlatDevice(d, gate, Settings, notifier),
-                t => new GuardedTelescope(t, () => gate.PanelMoveInProgress, notifier),
+                t => new GuardedTelescope(t, () => GuardSignals.SwingInProgress(gate, Settings, flatDeviceMediator), notifier),
                 notifier);
             GuardInstance = installer;
             installer.PropertyChanged += OnInstallerPropertyChanged;

@@ -236,4 +236,53 @@ public class GuardInstallerTests {
 
         Assert.Equal(GuardInstallState.NotConnected, sut.PanelState);
     }
+
+    private GuardInstaller InstalledTelescope() {
+        var sut = Create();
+        var vm = new FakeTelescopeVm();
+        vm.Set(Substitute.For<ITelescope>());
+        _telescope.Connected += Raise.Event<Func<object, EventArgs, Task>>(vm, EventArgs.Empty);
+        Assert.Equal(GuardInstallState.Installed, sut.TelescopeState);
+        return sut;
+    }
+
+    [Fact]
+    public void TelescopeGuardMissing_true_when_live_device_is_a_connected_unguarded_telescope() {
+        // M1: NINA swapped in a raw device after our install (state still says Installed).
+        using var sut = InstalledTelescope();
+        var raw = Substitute.For<ITelescope>();
+        raw.Connected.Returns(true);
+        _telescope.GetDevice().Returns(raw);
+
+        Assert.True(sut.TelescopeGuardMissing);
+    }
+
+    [Fact]
+    public void TelescopeGuardMissing_false_when_live_device_is_the_guarded_telescope() {
+        using var sut = InstalledTelescope();
+        var inner = Substitute.For<ITelescope>();
+        inner.Connected.Returns(true);
+        var guarded = new GuardedTelescope(inner, () => false, _notifier); // build before Returns (NSubstitute)
+        _telescope.GetDevice().Returns(guarded);
+
+        Assert.False(sut.TelescopeGuardMissing);
+    }
+
+    [Fact]
+    public void TelescopeGuardMissing_false_when_live_unguarded_device_is_not_connected() {
+        using var sut = InstalledTelescope();
+        var raw = Substitute.For<ITelescope>();
+        raw.Connected.Returns(false);
+        _telescope.GetDevice().Returns(raw);
+
+        Assert.False(sut.TelescopeGuardMissing);
+    }
+
+    [Fact]
+    public void TelescopeGuardMissing_true_when_GetDevice_throws() {
+        using var sut = InstalledTelescope();
+        _telescope.GetDevice().Throws(new InvalidOperationException("x"));
+
+        Assert.True(sut.TelescopeGuardMissing);
+    }
 }
