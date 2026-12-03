@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using NINA.Core.Enum;
@@ -15,7 +16,9 @@ public class ZenithGateGuardTests {
     private readonly RecordingNotifier _notifier = new();
     private bool _guardMissing;
 
-    private ZenithGate CreateGate() => new(_settings, _observatory, () => _guardMissing, _notifier);
+    private bool _motionInFlight;
+
+    private ZenithGate CreateGate() => new(_settings, _observatory, () => _guardMissing, () => _motionInFlight, _notifier);
 
     private static ScopeState State(bool connected = true, bool slewing = false, double alt = 89.5, PierSide side = PierSide.pierEast)
         => new(connected, slewing, false, true, alt, 180, side, null, 40, -3);
@@ -141,5 +144,59 @@ public class ZenithGateGuardTests {
         Assert.True(await first);
         Assert.True(await second);
         Assert.True(secondEntered);
+    }
+
+    [Fact]
+    public async Task Flag_is_raised_before_the_zenith_read_that_precedes_the_move() {
+        _observatory.State = State(alt: 89.5);
+        var gate = CreateGate();
+        var flagAtReads = new List<bool>();
+        _observatory.OnGetScopeState = () => flagAtReads.Add(gate.PanelMoveInProgress);
+
+        Assert.True(await gate.RunAsync(CoverMove.Open, _ => Task.FromResult(true), Closed, CancellationToken.None));
+
+        Assert.Equal(new[] { true }, flagAtReads);
+        Assert.False(gate.PanelMoveInProgress);
+    }
+
+    [Fact]
+    public async Task Refusal_after_the_read_lowers_the_flag() {
+        _observatory.State = State(alt: 42.3);
+        var gate = CreateGate();
+        var flagAtReads = new List<bool>();
+        _observatory.OnGetScopeState = () => flagAtReads.Add(gate.PanelMoveInProgress);
+
+        await Assert.ThrowsAsync<GuardRefusedException>(() =>
+            gate.RunAsync(CoverMove.Open, _ => Task.FromResult(true), Closed, CancellationToken.None));
+
+        Assert.Equal(new[] { true }, flagAtReads);
+        Assert.False(gate.PanelMoveInProgress);
+    }
+
+    [Fact]
+    public async Task Telescope_motion_in_flight_refuses_as_slewing_even_at_zenith() {
+        _observatory.State = State(alt: 89.9);
+        _motionInFlight = true;
+        var gate = CreateGate();
+        var moved = false;
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() =>
+            gate.RunAsync(CoverMove.Open, _ => { moved = true; return Task.FromResult(true); }, Closed, CancellationToken.None));
+
+        Assert.False(moved);
+        Assert.Equal("Flat panel open refused: telescope is slewing", ex.Message);
+        Assert.Equal(ex.Message, Assert.Single(_notifier.Errors));
+        Assert.False(gate.PanelMoveInProgress);
+    }
+
+    [Fact]
+    public async Task Panel_move_that_throws_lowers_the_flag() {
+        _observatory.State = State();
+        var gate = CreateGate();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            gate.RunAsync(CoverMove.Open, _ => throw new InvalidOperationException("driver"), Closed, CancellationToken.None));
+
+        Assert.False(gate.PanelMoveInProgress);
     }
 }

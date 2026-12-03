@@ -30,7 +30,13 @@ public sealed class FakeObservatory : IObservatory {
     public Func<CancellationToken, Task<bool>> StopGuidingResult { get; set; } = _ => Task.FromResult(true);
     public Func<CancellationToken, Task<bool>> StartGuidingResult { get; set; } = _ => Task.FromResult(true);
 
-    public ScopeState GetScopeState() => State;
+    /// <summary>Runs at every <see cref="GetScopeState"/> read, before the state is returned.</summary>
+    public Action? OnGetScopeState { get; set; }
+
+    public ScopeState GetScopeState() {
+        OnGetScopeState?.Invoke();
+        return State;
+    }
     public ShutterState? GetShutterState() => Shutter;
     public bool? GetIsSafe() => IsSafe;
     public bool IsGuiding => Guiding;

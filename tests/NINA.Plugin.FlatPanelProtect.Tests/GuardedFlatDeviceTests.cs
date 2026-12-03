@@ -22,7 +22,7 @@ public class GuardedFlatDeviceTests {
         => new(true, false, false, true, alt, 180, PierSide.pierEast, null, 40, -3);
 
     private GuardedFlatDevice Create() {
-        var gate = new ZenithGate(_settings, _observatory, () => false, _notifier);
+        var gate = new ZenithGate(_settings, _observatory, () => false, () => false, _notifier);
         return new GuardedFlatDevice(_inner, gate, _settings, _notifier);
     }
 

@@ -17,7 +17,9 @@ public class ZenithGateAutoZenithTests {
     private readonly RecordingNotifier _notifier = new();
     private int _panelMoves;
 
-    private ZenithGate CreateGate() => new(_settings, _obs, () => false, _notifier);
+    private bool _motionInFlight;
+
+    private ZenithGate CreateGate() => new(_settings, _obs, () => false, () => _motionInFlight, _notifier);
 
     private static readonly Coordinates Home = new(Angle.ByHours(3), Angle.ByDegree(20), Epoch.JNOW);
 
@@ -167,7 +169,7 @@ public class ZenithGateAutoZenithTests {
         _obs.State = Scope();
         SlewArrivesAtZenith();
 
-        await Run(cover: () => CoverState.NeitherOpenNorClosed);
+        Assert.False(await Run(cover: () => CoverState.NeitherOpenNorClosed));
 
         Assert.Equal(new[] { "slew:eq", "tracking:false" }, _obs.Calls);
         Assert.Contains(_notifier.Errors, e => e.Contains("telescope left at zenith"));
@@ -330,5 +332,89 @@ public class ZenithGateAutoZenithTests {
 
         Assert.True(await Run());
         Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: slew back"));
+    }
+
+    [Fact]
+    public async Task Own_slews_run_with_flag_down_and_the_post_slew_recheck_reads_with_flag_up() {
+        _obs.State = Scope();
+        var gate = CreateGate();
+        var flagAtReads = new List<bool>();
+        var flagAtSlews = new List<bool>();
+        bool? flagAtTrackingOff = null;
+        _obs.OnGetScopeState = () => flagAtReads.Add(gate.PanelMoveInProgress);
+        _obs.SlewToCoordinatesResult = (_, _) => {
+            flagAtSlews.Add(gate.PanelMoveInProgress);
+            _obs.State = Scope(alt: 89.8);
+            return Task.FromResult(true);
+        };
+        _obs.SetTrackingResult = on => { if (!on) flagAtTrackingOff = gate.PanelMoveInProgress; return true; };
+        bool? flagInMove = null;
+
+        Assert.True(await gate.RunAsync(CoverMove.Open, _ => { flagInMove = gate.PanelMoveInProgress; return Task.FromResult(true); },
+            () => CoverState.Open, CancellationToken.None));
+
+        // Guard-path read (flag up, refused, lowered), auto-zenith start read (flag down), post-slew re-check (flag up).
+        Assert.Equal(new[] { true, false, true }, flagAtReads);
+        Assert.Equal(new[] { false, false }, flagAtSlews); // zenith slew and return slew
+        Assert.True(flagAtTrackingOff);
+        Assert.True(flagInMove);
+        Assert.False(gate.PanelMoveInProgress);
+    }
+
+    [Fact]
+    public async Task Post_slew_recheck_refusal_lowers_the_flag() {
+        _obs.State = Scope();
+        _obs.SlewToCoordinatesResult = (_, _) => { _obs.State = Scope(alt: 60); return Task.FromResult(true); };
+        var gate = CreateGate();
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() =>
+            gate.RunAsync(CoverMove.Open, Panel, () => CoverState.Open, CancellationToken.None));
+
+        Assert.StartsWith("Auto-zenith refused: scope not at zenith after slew (telescope altitude 60.0°", ex.Message);
+        Assert.Equal(0, _panelMoves);
+        Assert.False(gate.PanelMoveInProgress);
+    }
+
+    [Fact]
+    public async Task Cancellation_after_recheck_lowers_the_flag() {
+        _obs.State = Scope();
+        using var cts = new CancellationTokenSource();
+        _obs.SlewToCoordinatesResult = (_, _) => { _obs.State = Scope(alt: 89.8); return Task.FromResult(true); };
+        _obs.SetTrackingResult = _ => { cts.Cancel(); return true; };
+        var gate = CreateGate();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            gate.RunAsync(CoverMove.Open, Panel, () => CoverState.Open, cts.Token));
+
+        Assert.Equal(0, _panelMoves);
+        Assert.False(gate.PanelMoveInProgress);
+    }
+
+    [Fact]
+    public async Task Telescope_motion_in_flight_refuses_as_slewing_without_motion() {
+        _obs.State = Scope();
+        _motionInFlight = true;
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Equal("Flat panel open refused: telescope is slewing", ex.Message);
+        Assert.Empty(_obs.Calls);
+        Assert.Equal(0, _panelMoves);
+    }
+
+    [Fact]
+    public async Task Telescope_motion_in_flight_after_the_zenith_slew_refuses_before_panel_move() {
+        _obs.State = Scope();
+        _obs.SlewToCoordinatesResult = (_, _) => {
+            _obs.State = Scope(alt: 89.8);
+            _motionInFlight = true; // someone else started a slew right after ours finished
+            return Task.FromResult(true);
+        };
+
+        var ex = await Assert.ThrowsAsync<GuardRefusedException>(() => Run());
+
+        Assert.Equal("Auto-zenith refused: scope not at zenith after slew (telescope is slewing)", ex.Message);
+        Assert.Equal(0, _panelMoves);
+        Assert.Equal(new[] { "slew:eq" }, _obs.Calls);
     }
 }

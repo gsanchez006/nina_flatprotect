@@ -13,19 +13,25 @@ public sealed class ZenithGate {
     private readonly IGuardSettings _settings;
     private readonly IObservatory _observatory;
     private readonly Func<bool> _telescopeGuardMissing;
+    private readonly Func<bool> _telescopeMotionInFlight;
     private readonly IGuardNotifier _notifier;
     private readonly SemaphoreSlim _moveLock = new(1, 1);
-    private volatile bool _panelMoveInProgress;
+    private int _panelMoveInProgress;
 
-    public ZenithGate(IGuardSettings settings, IObservatory observatory, Func<bool> telescopeGuardMissing, IGuardNotifier notifier) {
+    public ZenithGate(IGuardSettings settings, IObservatory observatory, Func<bool> telescopeGuardMissing,
+                      Func<bool> telescopeMotionInFlight, IGuardNotifier notifier) {
         _settings = settings;
         _observatory = observatory;
         _telescopeGuardMissing = telescopeGuardMissing;
+        _telescopeMotionInFlight = telescopeMotionInFlight;
         _notifier = notifier;
     }
 
-    /// <summary>True only while the panel move delegate is running.</summary>
-    public bool PanelMoveInProgress => _panelMoveInProgress;
+    /// <summary>
+    /// True from just before the final at-zenith read that precedes a panel move until that move ends.
+    /// Never raised while the gate's own auto-zenith slews run.
+    /// </summary>
+    public bool PanelMoveInProgress => Volatile.Read(ref _panelMoveInProgress) == 1;
 
     public async Task<bool> RunAsync(CoverMove move, Func<CancellationToken, Task<bool>> panelMove, Func<CoverState> coverState, CancellationToken token) {
         // Snapshot once so a mid-call settings change cannot mix values.
@@ -44,15 +50,29 @@ public sealed class ZenithGate {
                 throw Refuse(move, "telescope guard is not installed, so the scope could move during the swing");
             }
 
-            var reason = CheckAtZenith(_observatory.GetScopeState(), tolerance, requiredPierSide);
+            // Raise the flag before the read: a telescope motion that starts after this point waits for the
+            // swing, and one that started before it shows up as slewing in the read.
+            RaiseFlag();
+            string? reason;
+            try {
+                reason = CheckAtZenith(ReadScope(), tolerance, requiredPierSide);
+            } catch {
+                LowerFlag();
+                throw;
+            }
             if (reason != null) {
+                LowerFlag();
                 if (!autoZenith) {
                     throw Refuse(move, reason);
                 }
                 return await RunAutoZenithAsync(move, panelMove, coverState, tolerance, requiredPierSide, token).ConfigureAwait(false);
             }
 
-            return await RunPanelMoveAsync(panelMove, token).ConfigureAwait(false);
+            try {
+                return await panelMove(token).ConfigureAwait(false);
+            } finally {
+                LowerFlag();
+            }
         } finally {
             _moveLock.Release();
         }
@@ -80,7 +100,7 @@ public sealed class ZenithGate {
         var op = move == CoverMove.Open ? "open" : "close";
 
         // 1. A missing telescope keeps the plain refusal wording; then roof and safety.
-        var before = _observatory.GetScopeState();
+        var before = ReadScope();
         if (!before.Connected) {
             throw Refuse(move, "no telescope connected");
         }
@@ -113,27 +133,33 @@ public sealed class ZenithGate {
             throw RefuseAuto("slew to zenith failed");
         }
 
-        // 7. Never move the panel unless the scope really is at zenith now.
-        var recheck = CheckAtZenith(_observatory.GetScopeState(), tolerance, required);
-        if (recheck != null) {
-            throw RefuseAuto($"scope not at zenith after slew ({recheck})");
+        // 7. Our slew is done: raise the flag, then never move the panel unless the scope really is at zenith now.
+        bool result;
+        RaiseFlag();
+        try {
+            var recheck = CheckAtZenith(ReadScope(), tolerance, required);
+            if (recheck != null) {
+                throw RefuseAuto($"scope not at zenith after slew ({recheck})");
+            }
+
+            // 8. Stop tracking so the scope does not drift off zenith during the swing (not a blocked member).
+            if (!_observatory.SetTracking(false)) {
+                _notifier.Info("Could not stop telescope tracking before the flat panel move; continuing.");
+            }
+
+            // 9. Never move the panel once cancelled.
+            token.ThrowIfCancellationRequested();
+            result = await panelMove(token).ConfigureAwait(false);
+        } finally {
+            LowerFlag();
         }
 
-        // 8. Stop tracking so the scope does not drift off zenith during the swing.
-        if (!_observatory.SetTracking(false)) {
-            _notifier.Info("Could not stop telescope tracking before the flat panel move; continuing.");
-        }
-
-        // 9. Never move the panel once cancelled.
-        token.ThrowIfCancellationRequested();
-        var result = await RunPanelMoveAsync(panelMove, token).ConfigureAwait(false);
-
-        // 10. A partial move leaves the scope where it is.
+        // 10. A partial move leaves the scope where it is and counts as a failed move (spec 3, step 8).
         var expected = move == CoverMove.Open ? CoverState.Open : CoverState.Closed;
         var state = coverState();
         if (state != expected) {
             _notifier.Error($"Flat panel {op} did not complete (cover state {state}); telescope left at zenith");
-            return result;
+            return false;
         }
 
         // 11-12. Return the scope. The panel move succeeded, so nothing here may throw out of RunAsync.
@@ -205,13 +231,15 @@ public sealed class ZenithGate {
         return new GuardRefusedException(message);
     }
 
-    private async Task<bool> RunPanelMoveAsync(Func<CancellationToken, Task<bool>> panelMove, CancellationToken token) {
-        _panelMoveInProgress = true;
-        try {
-            return await panelMove(token).ConfigureAwait(false);
-        } finally {
-            _panelMoveInProgress = false;
-        }
+    /// <summary>Full fence (Interlocked), so the following telescope-motion read cannot be reordered before it.</summary>
+    private void RaiseFlag() => Interlocked.Exchange(ref _panelMoveInProgress, 1);
+
+    private void LowerFlag() => Interlocked.Exchange(ref _panelMoveInProgress, 0);
+
+    /// <summary>Live scope state; a motion running through the guarded telescope counts as slewing.</summary>
+    private ScopeState ReadScope() {
+        var state = _observatory.GetScopeState();
+        return _telescopeMotionInFlight() ? state with { Slewing = true } : state;
     }
 
     private GuardRefusedException Refuse(CoverMove move, string reason) {

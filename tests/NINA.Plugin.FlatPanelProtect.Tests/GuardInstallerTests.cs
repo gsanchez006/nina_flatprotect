@@ -39,7 +39,7 @@ public class GuardInstallerTests {
     private int _flatWraps;
 
     private GuardInstaller Create() {
-        var gate = new ZenithGate(_settings, _observatory, () => false, _notifier);
+        var gate = new ZenithGate(_settings, _observatory, () => false, () => false, _notifier);
         return new GuardInstaller(_flat, _telescope,
             d => { _flatWraps++; return new GuardedFlatDevice(d, gate, _settings, _notifier); },
             t => new GuardedTelescope(t, () => false, _notifier),
@@ -163,7 +163,7 @@ public class GuardInstallerTests {
         ((HandlerHolder)telescope).SetHandler(scopeVm);
         flat.GetInfo().Returns(new FlatDeviceInfo { Connected = true });
         telescope.GetInfo().Returns(new TelescopeInfo { Connected = true });
-        var gate = new ZenithGate(_settings, _observatory, () => false, _notifier);
+        var gate = new ZenithGate(_settings, _observatory, () => false, () => false, _notifier);
         using var sut = new GuardInstaller(flat, telescope,
             d => new GuardedFlatDevice(d, gate, _settings, _notifier),
             t => new GuardedTelescope(t, () => false, _notifier), _notifier);
