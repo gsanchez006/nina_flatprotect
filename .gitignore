@@ -1,0 +1,8 @@
+bin/
+obj/
+*.zip
+.vs/
+.superpowers/
+.sonar/
+*.user
+TestResults/
