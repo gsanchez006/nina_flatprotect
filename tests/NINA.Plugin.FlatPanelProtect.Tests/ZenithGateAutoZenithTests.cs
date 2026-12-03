@@ -423,6 +423,7 @@ public class ZenithGateAutoZenithTests {
 
         Assert.True(await Run());
         Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: park"));
+        Assert.Equal("boom", Assert.Single(_notifier.LoggedErrors).Exception.Message);
     }
 
     [Fact]
@@ -437,6 +438,7 @@ public class ZenithGateAutoZenithTests {
 
         Assert.True(await Run());
         Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: slew back"));
+        Assert.Equal("boom", Assert.Single(_notifier.LoggedErrors).Exception.Message);
     }
 
     [Fact]
@@ -447,6 +449,7 @@ public class ZenithGateAutoZenithTests {
 
         Assert.True(await Run());
         Assert.Contains(_notifier.Errors, e => e.EndsWith("returning the telescope failed: slew back"));
+        Assert.Equal("boom", Assert.Single(_notifier.LoggedErrors).Exception.Message);
     }
 
     [Fact]

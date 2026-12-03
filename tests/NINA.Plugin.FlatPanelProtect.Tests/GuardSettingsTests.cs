@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using NINA.Plugin.FlatPanelProtect.Guard;
+using NINA.Plugin.FlatPanelProtect.Tests.Fakes;
 using NINA.Profile.Interfaces;
 using NSubstitute;
 using Xunit;
@@ -18,7 +19,7 @@ public class GuardSettingsTests {
 
     [Fact]
     public void Defaults_match_spec() {
-        var s = new GuardSettings(Accessor());
+        var s = new GuardSettings(Accessor(), new RecordingNotifier());
         Assert.True(s.GuardEnabled);
         Assert.Equal(1.0, s.ZenithToleranceDegrees);
         Assert.False(s.AutoZenithEnabled);
@@ -31,14 +32,14 @@ public class GuardSettingsTests {
     [InlineData(12.0, 10.0)]
     public void Tolerance_is_clamped_on_save(double input, double stored) {
         var a = Accessor();
-        new GuardSettings(a).ZenithToleranceDegrees = input;
+        new GuardSettings(a, new RecordingNotifier()).ZenithToleranceDegrees = input;
         a.Received().SetValueDouble("ZenithToleranceDegrees", stored);
     }
 
     [Fact]
     public void Setters_persist_under_spec_keys() {
         var a = Accessor();
-        var s = new GuardSettings(a);
+        var s = new GuardSettings(a, new RecordingNotifier());
         s.GuardEnabled = false;
         s.AutoZenithEnabled = true;
         s.AllowRawCommands = true;
@@ -52,7 +53,7 @@ public class GuardSettingsTests {
     [Fact]
     public void AutoZenithEditable_follows_GuardEnabled_and_raises_PropertyChanged() {
         var a = Accessor();
-        var s = new GuardSettings(a);
+        var s = new GuardSettings(a, new RecordingNotifier());
         var raised = new List<string?>();
         s.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
@@ -66,7 +67,7 @@ public class GuardSettingsTests {
 
     [Fact]
     public void Other_settings_raise_their_own_PropertyChanged() {
-        var s = new GuardSettings(Accessor());
+        var s = new GuardSettings(Accessor(), new RecordingNotifier());
         var raised = new List<string?>();
         s.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
         s.ZenithToleranceDegrees = 2;
@@ -79,11 +80,25 @@ public class GuardSettingsTests {
     [Fact]
     public void RaiseAllChanged_covers_every_public_property() {
         // Called on a profile switch: any property left out would show the previous profile's value on the options page.
-        var s = new GuardSettings(Accessor());
+        var s = new GuardSettings(Accessor(), new RecordingNotifier());
         var raised = new List<string?>();
         s.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
         s.RaiseAllChanged();
         var expected = typeof(GuardSettings).GetProperties().Select(p => p.Name).OrderBy(n => n);
         Assert.Equal(expected, raised.OrderBy(n => n));
+    }
+
+    [Fact]
+    public void Setting_changes_are_logged_through_the_notifier() {
+        var notifier = new RecordingNotifier();
+        var s = new GuardSettings(Accessor(), notifier);
+        s.GuardEnabled = false;
+        s.ZenithToleranceDegrees = 12; // logged as stored, after clamping
+        s.RequiredPierSide = RequiredPierSide.West;
+        Assert.Equal(new[] {
+            "Flat Panel Protect: GuardEnabled = False",
+            "Flat Panel Protect: ZenithToleranceDegrees = 10",
+            "Flat Panel Protect: RequiredPierSide = West",
+        }, notifier.Infos);
     }
 }

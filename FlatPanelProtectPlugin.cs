@@ -28,11 +28,11 @@ public sealed class FlatPanelProtectPlugin : PluginBase, INotifyPropertyChanged 
                                   ITelescopeMediator telescopeMediator, IDomeMediator domeMediator,
                                   ISafetyMonitorMediator safetyMonitorMediator, IGuiderMediator guiderMediator) {
         _profileService = profileService;
-        Settings = new GuardSettings(new PluginOptionsAccessor(profileService, Guid.Parse(Identifier)));
+        var notifier = new NinaGuardNotifier();
+        Settings = new GuardSettings(new PluginOptionsAccessor(profileService, Guid.Parse(Identifier)), notifier);
         profileService.ProfileChanged += OnProfileChanged;
         try {
-            var notifier = new NinaGuardNotifier();
-            _observatory = new MediatorObservatory(telescopeMediator, domeMediator, safetyMonitorMediator, guiderMediator);
+            _observatory = new MediatorObservatory(telescopeMediator, domeMediator, safetyMonitorMediator, guiderMediator, notifier);
             GuardInstaller? installer = null;
             var gate = new ZenithGate(Settings, _observatory,
                 () => GuardSignals.TelescopeGuardMissing(installer),

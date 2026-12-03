@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using NINA.Core.Utility;
 using NINA.Profile.Interfaces;
 
 namespace NINA.Plugin.FlatPanelProtect.Guard;
@@ -8,9 +7,11 @@ namespace NINA.Plugin.FlatPanelProtect.Guard;
 /// <summary>Per-profile plugin settings. Reads always go to the accessor, so profile switches are honoured.</summary>
 public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
     private readonly IPluginOptionsAccessor _accessor;
+    private readonly IGuardNotifier _notifier;
 
-    public GuardSettings(IPluginOptionsAccessor accessor) {
+    public GuardSettings(IPluginOptionsAccessor accessor, IGuardNotifier notifier) {
         _accessor = accessor;
+        _notifier = notifier;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -76,8 +77,8 @@ public sealed class GuardSettings : IGuardSettings, INotifyPropertyChanged {
         Raise(nameof(AllowRawCommands));
     }
 
-    private static void Log(string setting, object value)
-        => Logger.Info($"Flat Panel Protect: {setting} = {System.Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)}");
+    private void Log(string setting, object value)
+        => _notifier.Info($"Flat Panel Protect: {setting} = {System.Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)}");
 
     private void Raise([CallerMemberName] string? name = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

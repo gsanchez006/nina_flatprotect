@@ -9,6 +9,7 @@ using NINA.Equipment.Interfaces.Mediator;
 using NINA.Plugin.FlatPanelProtect.Devices;
 using NINA.Plugin.FlatPanelProtect.Guard;
 using NINA.Plugin.FlatPanelProtect.Nina;
+using NINA.Plugin.FlatPanelProtect.Tests.Fakes;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Xunit;
@@ -21,7 +22,9 @@ public class MediatorObservatoryTests {
     private readonly ISafetyMonitorMediator _safety = Substitute.For<ISafetyMonitorMediator>();
     private readonly IGuiderMediator _guider = Substitute.For<IGuiderMediator>();
 
-    private MediatorObservatory Create() => new(_telescope, _dome, _safety, _guider);
+    private readonly RecordingNotifier _notifier = new();
+
+    private MediatorObservatory Create() => new(_telescope, _dome, _safety, _guider, _notifier);
 
     [Fact]
     public void Scope_state_reads_live_device_not_cached_info() {
@@ -70,6 +73,8 @@ public class MediatorObservatoryTests {
         _telescope.GetDevice().Returns(live);
 
         Assert.Same(ScopeState.Disconnected, Create().GetScopeState());
+        var logged = Assert.Single(_notifier.LoggedErrors);
+        Assert.Equal("driver error", logged.Exception.Message);
     }
 
     [Fact]
