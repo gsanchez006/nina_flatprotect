@@ -22,9 +22,12 @@ When a move is refused you get a message saying why (for example, the telescope 
 The guard also:
 
 - **Blocks raw driver commands to the panel.** On many panels a raw command can open or close the cover, so these are blocked unless you turn on "Allow raw driver commands".
-- **Keeps the telescope still while the panel moves.** While the panel is opening or closing, nothing in NINA can slew, park, unpark, home or move the telescope. A Stop always gets through.
+- **Keeps the telescope still while the panel moves.** While the panel is opening or closing (or the panel reports its cover as moving), the telescope does not move:
+  - A slew, park, unpark, home or meridian flip requested during the swing **waits** until the panel finishes, then runs. If the panel is still moving after 2 minutes, the request is refused with an error.
+  - The jog (direction) buttons are **ignored** during the swing, with an error message. NINA keeps running.
+  - A Stop always gets through.
 - **Never guards the light.** Turning the light on or off and setting brightness always work.
-- **Fails safe.** If a telescope is connected but the plugin could not protect it, panel moves are refused.
+- **Fails safe on the telescope.** If a telescope is connected but the plugin's telescope guard is not in place (it failed to install, or NINA is using an unguarded telescope), panel moves are refused.
 
 ### Auto-zenith (off by default)
 With auto-zenith on, a move that the guard would refuse is done for you instead:
@@ -45,7 +48,7 @@ Safety rules for auto-zenith:
 - It never slews unless the roof or dome shutter is open and the safety monitor reports safe. Each check applies only if that device is connected.
 - It stops tracking while at zenith so the telescope does not drift during a long panel move.
 - If guiding is running, it stops guiding before the slew and restarts it afterwards (not if the telescope was parked again).
-- If the panel does not reach the open or closed state you asked for, the telescope is not moved again, because the arm may be part-way through its swing. You get an error.
+- If the panel does not reach the open or closed state you asked for, the telescope is not moved again, because the arm may be part-way through its swing. You get an error and the move counts as failed.
 - If you cancel, it stops and leaves the telescope where it is. It never moves the panel after a cancel.
 - Only one auto-zenith move runs at a time.
 
@@ -66,10 +69,15 @@ The page also shows two status lines, "Flat panel guard" and "Telescope guard". 
 ## Known limits
 
 - Software outside NINA (other ASCOM clients, the driver's own setup dialog) is not guarded.
-- Slews are blocked only during the panel swing, not while the panel sits open.
+- Telescope motion is held only during the panel swing, not while the panel sits open or closed.
+- NINA has no separate "cover moving" state: the plugin treats a cover that reports "neither open nor closed" as moving. A panel that stops part-way and keeps reporting that state holds every slew, park and home (each is refused after 2 minutes) until the cover is opened or closed fully, or the guard is turned off. Some simulators (for example the Alnitak Flip-Flat simulator) report this state after connecting until the first open or close. Panels that have no cover are never treated as moving.
 - Guiding started outside NINA (or before the plugin loaded) is not detected, so auto-zenith won't stop or restart it.
 - Raw driver commands (`Action`/`SendCommand*`) sent to the *telescope* are not blocked during the swing. Raw commands sent to the panel are blocked unless "Allow raw driver commands" is on.
-- If the plugin can't install its guard (for example after a NINA update changes internals), it shows a red "guard NOT active" error and the options page shows Failed. In that case it cannot block anything.
+- If the plugin can't install a guard (for example after a NINA update changes internals), it shows a red "guard NOT active" error and the options page shows Failed for that device:
+  - **Flat panel guard Failed:** nothing about the panel can be blocked. NINA opens and closes the panel at any telescope position.
+  - **Telescope guard Failed:** panel moves are refused (see "Fails safe on the telescope" above), because the telescope could move during the swing.
+- Another plugin that opens or closes the cover in reaction to telescope park, unpark or slew events can deadlock with auto-zenith: auto-zenith's slew triggers that plugin's cover move, which waits for the move auto-zenith is making. Don't combine the two, or turn auto-zenith off.
+- If the telescope started stationary (not parked, not tracking) and the mount cannot slew by altitude/azimuth, auto-zenith may leave the telescope at zenith even though it reports success.
 
 ## Installation
 
