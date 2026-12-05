@@ -2,6 +2,10 @@
 
 All notable changes to the Flat Panel Protect plugin are documented here.
 
+## 1.0.1.1
+- **Changed**: Two error messages in the NINA log (a failed telescope return after auto-zenith, and a failed read of the telescope state) now start with "Flat Panel Protect", like the plugin's other log lines.
+- **Changed**: The tests no longer write log files into the real NINA log folder.
+
 ## 1.0.1
 - **Fixed**: Auto-zenith sent a German equatorial mount that started at its home position to a different position: still pointing at the pole, but with the RA axis turned and the pier side flipped. A telescope at home now goes back with Find Home, and a stationary equatorial mount goes back to the same hour angle and declination on the same side of the pier (left at zenith with an error if that side would change). Only alt-az mounts return by altitude and azimuth.
 - **Fixed**: A slew back that the mount driver refused (for example below its horizon limit) was not reported, because NINA reports the slew as done. The plugin now checks that the telescope is back (parked, at home, or within 1°) and shows an error if not.
